@@ -21,15 +21,18 @@ class Ticket(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
-    media = models.FileField(
-        upload_to='ticket_media/',
-        blank=True,
-        null=True,
-        validators=[
-            FileExtensionValidator(allowed_extensions=['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'pdf'])
-        ],
-        help_text="Upload image or PDF file"
-    )
-
     def __str__(self):
         return self.title
+
+class TicketMedia(models.Model):
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name='media_files')
+    file = models.FileField(
+        upload_to='ticket_media/',
+        validators=[
+            FileExtensionValidator(allowed_extensions=['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'pdf'])
+        ]
+    )
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Media for Ticket {self.ticket.id}"

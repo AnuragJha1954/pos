@@ -4,9 +4,15 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
+from userauth.security import HasKOTAccess, get_active_plan_assignment
 
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+from django.utils import timezone
+from v1.models import PlanAssignment, Plan
+from v1.serializers import OutletSerializer, EmployeeSerializer
 
 from v1.models import (
     Order,
@@ -28,15 +34,15 @@ from .serializers import (
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Retrieve all the pending and comfirmed orders of a specific outlet.",
+    operation_description="Retrieve all pending and processing orders of a specific outlet for KOT.",
     responses={200: OrderSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([HasKOTAccess])
 def get_orders_for_kot(request, outlet_id):
     orders = Order.objects.filter(
         outlet_id=outlet_id,
-        status__in=['PENDING', 'CONFIRMED']
+        status__in=['pending', 'processing', 'PENDING', 'CONFIRMED', 'PROCESSING']
     ).order_by('-order_date')
 
     serializer = OrderSerializer(orders, many=True)
@@ -47,21 +53,21 @@ def get_orders_for_kot(request, outlet_id):
 
 @swagger_auto_schema(
     method='patch',
-    operation_description="Change the status of an order to 'PROCESSING'.",
+    operation_description="Change the status of an order to 'processing'.",
     responses={
         200: OrderSerializer(),
         404: 'Order not found'
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([HasKOTAccess])
 def change_order_status_to_processing(request, order_id):
     try:
         # Fetch the order by ID
         order = Order.objects.get(id=order_id)
 
-        # Update the status to 'PROCESSING'
-        order.status = 'PROCESSING'
+        # Update the status to 'processing'
+        order.status = 'processing'
         order.save()
 
         # Serialize the updated order
@@ -86,21 +92,21 @@ def change_order_status_to_processing(request, order_id):
 
 @swagger_auto_schema(
     method='patch',
-    operation_description="Change the status of an order to 'COMPLETED'.",
+    operation_description="Change the status of an order to 'completed'.",
     responses={
         200: OrderSerializer(),
         404: 'Order not found'
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([HasKOTAccess])
 def change_order_status_to_completed(request, order_id):
     try:
         # Fetch the order by ID
         order = Order.objects.get(id=order_id)
 
-        # Update the status to 'COMPLETED'
-        order.status = 'COMPLETED'
+        # Update the status to 'completed'
+        order.status = 'completed'
         order.save()
 
         # Serialize the updated order
@@ -147,50 +153,72 @@ def change_order_status_to_completed(request, order_id):
 @permission_classes([AllowAny])
 def kot_login(request):
     try:
-        device_id = request.GET.get("device_id")
+        device_id = request.data.get("device_id")
 
         if not device_id:
-            return Response({
-                "error": True,
-                "message": "device_id is required"
-            }, status=400)
+            return Response({"error": True, "message": "device_id is required"}, status=400)
 
         serializer = CustomUserCounterLoginSerializer(data=request.data)
 
+        channel_layer = get_channel_layer()
+
         if not serializer.is_valid():
-            return Response({
-                "error": True,
-                "message": "Invalid credentials"
-            }, status=400)
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f'kot_login_{device_id}',
+                    {'type': 'kot_login_status', 'status': 'error', 'message': 'Login failed'}
+                )
+            return Response({"error": True, "message": "Invalid credentials"}, status=400)
 
         user = serializer.validated_data["user"]
-        employee = Employee.objects.get(user=user)
+        try:
+            employee = Employee.objects.get(user=user)
+        except Employee.DoesNotExist:
+            return Response({"error": True, "message": "User is not an employee"}, status=400)
 
-        # ✅ Device logic
+        # Enforce Plan checks manually (since AllowAny)
+        plan_assignment = get_active_plan_assignment(user, employee=employee)
+
+        if not plan_assignment or not plan_assignment.plan.has_kot:
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f'kot_login_{device_id}',
+                    {'type': 'kot_login_status', 'status': 'error', 'message': 'Active plan with KOT required'}
+                )
+            return Response({"error": True, "message": "Your active plan does not support KOT"}, status=403)
+
+        # Device logic: check if user already has a device
+        existing_device_for_user = KOTDevice.objects.filter(registered_by=employee).first()
+        if existing_device_for_user and existing_device_for_user.device_id != device_id:
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f'kot_login_{device_id}',
+                    {'type': 'kot_login_status', 'status': 'error', 'message': 'Device already registered'}
+                )
+            return Response({"error": True, "message": "You already have a device registered"}, status=400)
+
         device = KOTDevice.objects.filter(device_id=device_id).first()
 
         if device:
-            # mark login
             device.is_logged_in = True
             device.registered_by = employee
             device.save()
         else:
-            # register new device
             device = KOTDevice.objects.create(
                 device_id=device_id,
                 registered_by=employee,
                 is_logged_in=True
             )
 
-        # ✅ Token
-        token, _ = Token.objects.get_or_create(user=user)
+        if channel_layer:
+            async_to_sync(channel_layer.group_send)(
+                f'kot_login_{device_id}',
+                {'type': 'kot_login_status', 'status': 'success', 'message': 'Login successful'}
+            )
 
         return Response({
             "error": False,
-            "message": "KOT login successful",
-            "token": token.key,
-            "device_id": device.device_id,
-            "is_logged_in": device.is_logged_in
+            "message": "KOT login successful"
         })
 
     except Exception as e:
@@ -198,6 +226,7 @@ def kot_login(request):
             "error": True,
             "details": str(e)
         }, status=500)
+
 
 
 
@@ -220,7 +249,7 @@ def kot_login(request):
     responses={200: openapi.Response(description="Device removed")}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([HasKOTAccess])
 def deregister_kot_device(request):
     try:
         device_id = request.data.get("device_id")
@@ -260,7 +289,6 @@ def deregister_kot_device(request):
     operation_description="Check KOT device login status",
     manual_parameters=[
         openapi.Parameter('device_id', openapi.IN_QUERY, type=openapi.TYPE_STRING, required=True),
-        openapi.Parameter('outlet_id', openapi.IN_QUERY, type=openapi.TYPE_INTEGER, required=True),
     ],
     responses={
         200: openapi.Response(description="KOT status fetched"),
@@ -274,31 +302,49 @@ def check_kot_status(request):
         device_id = request.GET.get("device_id")
 
         if not device_id:
-            return Response({
-                "error": True,
-                "message": "device_id is required"
-            }, status=400)
+            return Response({"error": True, "message": "device_id is required"}, status=400)
 
         try:
             device = KOTDevice.objects.get(device_id=device_id)
         except KOTDevice.DoesNotExist:
-            return Response({
-                "error": True,
-                "message": "Device not registered"
-            }, status=404)
+            return Response({"error": True, "message": "Device not registered"}, status=404)
+
+        if not device.is_logged_in:
+             return Response({"error": True, "message": "Device not logged in"}, status=403)
+
+        employee = device.registered_by
+        user = employee.user
+        
+        token, _ = Token.objects.get_or_create(user=user)
+        
+        # Determine plan
+        plan_assignment = get_active_plan_assignment(user, employee=employee)
+
+        plan_data = None
+        if plan_assignment:
+            plan_data = {
+                "plan_name": plan_assignment.plan.plan_name,
+                "has_kot": plan_assignment.plan.has_kot,
+                "valid_till": plan_assignment.valid_till
+            }
+
+        outlets = OutletAccess.objects.filter(employee=employee).values_list('outlet', flat=True)
+        outlet_data = OutletSerializer(Outlet.objects.filter(id__in=outlets), many=True).data
 
         return Response({
             "error": False,
             "device_id": device.device_id,
             "is_logged_in": device.is_logged_in,
-            "is_active": device.is_active
+            "is_active": device.is_active,
+            "token": token.key,
+            "employee": EmployeeSerializer(employee).data,
+            "outlets": outlet_data,
+            "plan": plan_data
         })
 
     except Exception as e:
-        return Response({
-            "error": True,
-            "details": str(e)
-        }, status=500)
+        return Response({"error": True, "details": str(e)}, status=500)
+
 
 
 

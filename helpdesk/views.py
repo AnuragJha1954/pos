@@ -65,14 +65,23 @@ def create_ticket(request, user_id, outlet_id):
     data['raised_by'] = user.id
     data['outlet'] = outlet.id
 
+    from .models import TicketMedia
+    
     serializer = TicketSerializer(data=data)
     if serializer.is_valid():
         ticket = serializer.save()
 
-        # Build full media URL if media exists
-        ticket_data = serializer.data.copy()
-        if ticket.media:
-            ticket_data['media'] = request.build_absolute_uri(ticket.media.url)
+        # Handle multiple files
+        media_files = request.FILES.getlist('media')
+        for file in media_files:
+            TicketMedia.objects.create(ticket=ticket, file=file)
+
+        ticket_data = TicketSerializer(ticket).data
+        
+        # Fix media_files URLs to be absolute
+        for m in ticket_data.get('media_files', []):
+            if m.get('file') and not m['file'].startswith('http'):
+                m['file'] = request.build_absolute_uri(m['file'])
 
         return Response({
             'error': False,
@@ -151,8 +160,10 @@ def list_tickets(request, outlet_id):
         ticket_data = []
         for ticket in tickets:
             ticket_info = TicketSerializer(ticket).data
-            # Add media information to each ticket (if media exists)
-            ticket_info['media'] = [media.url for media in ticket.media.all()] if ticket.media.exists() else []
+            # Fix media_files URLs to be absolute
+            for m in ticket_info.get('media_files', []):
+                if m.get('file') and not m['file'].startswith('http'):
+                    m['file'] = request.build_absolute_uri(m['file'])
             ticket_data.append(ticket_info)
 
         return Response({

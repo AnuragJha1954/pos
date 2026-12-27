@@ -51,6 +51,9 @@ INSTALLED_APPS = [
     'helpdesk',
     'users',
     'userauth',
+    'kot',
+    'menu_import',
+    'captainapi',
     'drf_yasg',
     'rest_framework.authtoken',
     'corsheaders',
@@ -153,11 +156,11 @@ AUTH_USER_MODEL = 'users.CustomUser'
 # Rest framework configurations
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'userauth.security.RawTokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.IsAuthenticated',
+        'userauth.security.IsAuthenticatedAndPlanActive',
     ],
 }
 
@@ -259,3 +262,5 @@ REDOC_SETTINGS = {
 # Global Razorpay Credentials for Subscriptions
 RAZORPAY_KEY_ID = 'rzp_test_placeholder'
 RAZORPAY_KEY_SECRET = 'placeholder_secret'
+
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', 'AQ.Ab8RN6KizCF1RRusDx8Yr4W1bP1d3PMKIf3BljlxZDDGNt153w')

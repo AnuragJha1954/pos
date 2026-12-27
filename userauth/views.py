@@ -395,18 +395,20 @@ def user_login(request):
                     }
                     for plan_assignment in plan_assignments
                 ]
+                if not plans:
+                    return Response(
+                        {"error": True, "detail": "Your subscription plan is expired or inactive. Please renew to login."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
                 
                 # Backwards compatibility for old format
-                if plans:
-                    user_details["plan"] = {
-                        "plan_name": plans[0]["name"],
-                        "plan_price": plans[0]["price"],
-                        "price_tenure": plans[0]["price_tenure"].capitalize(),
-                        "valid_till": plans[0]["valid_till"],
-                        "status": plans[0]["status"],
-                    }
-                else:
-                    user_details["plan"] = None
+                user_details["plan"] = {
+                    "plan_name": plans[0]["name"],
+                    "plan_price": plans[0]["price"],
+                    "price_tenure": plans[0]["price_tenure"].capitalize(),
+                    "valid_till": plans[0]["valid_till"],
+                    "status": plans[0]["status"],
+                }
                 if company_details:
                     user_details["company"] = company_details
 

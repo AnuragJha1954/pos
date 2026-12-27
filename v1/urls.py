@@ -103,7 +103,7 @@ urlpatterns = [
     
     
     # -----------------------------------------
-    # Comprehensive Analytics & Reports
+    # Comprehensive Analytics & Reports (Overview Stats, Graphs & Top Cards)
     # -----------------------------------------
     path('reports/sales/<int:outlet_id>/', reports.comprehensive_sales_report),
     path('reports/menu/<int:outlet_id>/', reports.menu_performance_report),
@@ -115,6 +115,20 @@ urlpatterns = [
     path('reports/staff/<int:outlet_id>/', reports.staff_performance_report),
     path('reports/inventory/<int:outlet_id>/', reports.inventory_stockout_report),
     path('reports/discounts/<int:outlet_id>/', reports.discount_impact_report),
+
+    # -----------------------------------------
+    # Comprehensive Analytics & Reports (Full Tabular Data Dumps with Search & Filters)
+    # -----------------------------------------
+    path('reports/sales/<int:outlet_id>/tabular/', reports.comprehensive_sales_tabular_report),
+    path('reports/menu/<int:outlet_id>/tabular/', reports.menu_performance_tabular_report),
+    path('reports/kitchen/<int:outlet_id>/tabular/', reports.kitchen_efficiency_tabular_report),
+    path('reports/tables/<int:outlet_id>/tabular/', reports.table_utilization_tabular_report),
+    path('reports/customers/<int:outlet_id>/tabular/', reports.customer_retention_tabular_report),
+    path('reports/payments/<int:outlet_id>/tabular/', reports.payment_analytics_tabular_report),
+    path('reports/expenses/<int:outlet_id>/tabular/', reports.expense_profitability_tabular_report),
+    path('reports/staff/<int:outlet_id>/tabular/', reports.staff_performance_tabular_report),
+    path('reports/inventory/<int:outlet_id>/tabular/', reports.inventory_stockout_tabular_report),
+    path('reports/discounts/<int:outlet_id>/tabular/', reports.discount_impact_tabular_report),
 
     # Add-Ons
     path('users/<int:user_id>/addons/', views.get_user_addons, name='get_user_addons'),

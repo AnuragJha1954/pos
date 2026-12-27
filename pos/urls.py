@@ -38,6 +38,7 @@ schema_view = get_schema_view(
    ),
    public=True,
    permission_classes=(permissions.AllowAny,),
+   url='https://dev.mantrapos.cloud',
 )
 
 urlpatterns = [
@@ -49,6 +50,8 @@ urlpatterns = [
     path('v1/counter/api/', include('counterapi.urls')),
     path('v1/helpdesk/api/', include('helpdesk.urls')),
     path('v1/auth/', include('userauth.urls')),
+    path('api/menu_import/', include('menu_import.urls')),
+    path('api/captain/', include('captainapi.urls')),
     path('v1/inventory/api/', include('inventory.urls')),
     path('apidocs/', schema_view.with_ui('swagger',cache_timeout=0), name='schema-swagger-ui'),
 ]

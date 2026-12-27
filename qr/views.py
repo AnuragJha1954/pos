@@ -414,6 +414,14 @@ def place_order(request, outlet_id):
         mode = data.get('mode', '')  # Extract mode early
         coupon = data.get('coupon', '')  # Extract mode early
         table_number = data.get('table_number')
+        self_order = data.get('self_order', False)
+        
+        # If self_order is true, it is treated as a takeaway (no table) and immediately settled
+        if self_order:
+            table_number = None
+            initial_status = 'settled'
+        else:
+            initial_status = 'PENDING'
         
         # Razorpay fields
         razorpay_order_id = data.get('razorpay_order_id')
@@ -443,20 +451,27 @@ def place_order(request, outlet_id):
         accept_razorpay = (mode == 'upi' or is_razorpay_enabled)
 
         # Create the Order
-        order = Order.objects.create(
-            outlet_id=outlet_id,
-            order_number=generate_order_number(),
-            total_price=Decimal('0.00'),
-            gst=Decimal('0.00'),
-            status='PENDING',
-            order_date=localtime(timezone.now()),
-            # address=data.get('address', ''),
-            mode=mode,
-            table_number=table_number,  # ✅ Save table number here
-            razorpay_order_id=razorpay_order_id if accept_razorpay else None,
-            razorpay_payment_id=razorpay_payment_id if accept_razorpay else None,
-            razorpay_signature=razorpay_signature if accept_razorpay else None,
-        )
+        order_kwargs = {
+            'outlet_id': outlet_id,
+            'order_number': generate_order_number(),
+            'total_price': Decimal('0.00'),
+            'gst': Decimal('0.00'),
+            'status': initial_status,
+            'order_date': localtime(timezone.now()),
+            'mode': mode,
+            'razorpay_order_id': razorpay_order_id if accept_razorpay else None,
+            'razorpay_payment_id': razorpay_payment_id if accept_razorpay else None,
+            'razorpay_signature': razorpay_signature if accept_razorpay else None,
+        }
+        
+        # In modern Django, assigning an ID to a ForeignKey directly using field_id is safer
+        if table_number is not None:
+            order_kwargs['table_number_id'] = table_number
+            
+        if self_order:
+            order_kwargs['payment_status'] = 'success'
+            
+        order = Order.objects.create(**order_kwargs)
 
         customer.order = order
         customer.save()

@@ -121,6 +121,7 @@ class Employee(models.Model):
         ('manager', 'Manager'),
         ('store_admin', 'Store Admin'),
         ('pos_staff', 'POS Staff'),
+        ('waiter', 'Waiter'),
     ]
 
     company = models.ForeignKey('Company', on_delete=models.CASCADE)
