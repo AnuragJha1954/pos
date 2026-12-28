@@ -1,4 +1,5 @@
 import copy
+import json
 import random
 import re
 import secrets
@@ -748,43 +749,55 @@ def parse_form_data(data):
 
 @swagger_auto_schema(
     method='post',
-    operation_description="Add a new product with its variants in a single request.",
+    operation_description=(
+        "Add a new product with its variants in a single request. "
+        "Send product fields at the top level and `variants` as a JSON list of objects "
+        "(or as a JSON-encoded string / flat form keys `variants[0][name]`, `variants[0][price]`, etc. for multipart requests with an image)."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
+        required=["name", "price", "outlet", "category"],
         properties={
-            "product": openapi.Schema(
-                type=openapi.TYPE_OBJECT,
-                properties={
-                    "name": openapi.Schema(type=openapi.TYPE_STRING, description="Product name"),
-                    "price": openapi.Schema(type=openapi.TYPE_NUMBER, description="Base product price"),
-                    "image": openapi.Schema(type=openapi.TYPE_STRING, format=openapi.FORMAT_URI, description="Product image URL"),
-                    "description": openapi.Schema(type=openapi.TYPE_STRING, description="Product description"),
-                    "outlet": openapi.Schema(type=openapi.TYPE_INTEGER, description="Outlet ID"),
-                    "is_gst_inclusive": openapi.Schema(type=openapi.TYPE_BOOLEAN, description="GST inclusive or not"),
-                    "category": openapi.Schema(type=openapi.TYPE_INTEGER, description="Category ID"),
-                    "is_veg": openapi.Schema(type=openapi.TYPE_BOOLEAN, description="Is the product vegetarian")
-                },
-                required=["name", "price", "outlet", "category"]
-            ),
+            "name": openapi.Schema(type=openapi.TYPE_STRING, description="Product name"),
+            "price": openapi.Schema(type=openapi.TYPE_NUMBER, description="Base product price"),
+            "description": openapi.Schema(type=openapi.TYPE_STRING, description="Product description"),
+            "outlet": openapi.Schema(type=openapi.TYPE_INTEGER, description="Outlet ID"),
+            "category": openapi.Schema(type=openapi.TYPE_INTEGER, description="Category ID"),
+            "is_veg": openapi.Schema(type=openapi.TYPE_BOOLEAN, description="Is the product vegetarian"),
+            "is_gst_inclusive": openapi.Schema(type=openapi.TYPE_BOOLEAN, description="GST inclusive or not"),
+            "gst_percentage": openapi.Schema(type=openapi.TYPE_NUMBER, description="GST percentage (0-100, optional)"),
             "variants": openapi.Schema(
                 type=openapi.TYPE_ARRAY,
+                description="List of variants (also accepted as JSON string or flat `variants[0][...]` form keys)",
                 items=openapi.Schema(
                     type=openapi.TYPE_OBJECT,
+                    required=["name", "price"],
                     properties={
+                        "name": openapi.Schema(type=openapi.TYPE_STRING, description="Variant name"),
                         "price": openapi.Schema(type=openapi.TYPE_NUMBER, description="Variant price"),
                         "is_gst_inclusive": openapi.Schema(type=openapi.TYPE_BOOLEAN, description="GST inclusive for variant"),
-                        "extra_description": openapi.Schema(type=openapi.TYPE_STRING, description="Extra details for the variant")
+                        "extra_description": openapi.Schema(
+                            type=openapi.TYPE_ARRAY,
+                            items=openapi.Schema(type=openapi.TYPE_STRING),
+                            description="Extra attributes for the variant",
+                        ),
                     },
-                    required=["price"]
-                )
-            )
+                ),
+            ),
         },
-        required=["product"]
     ),
     responses={
-        201: "Product with variants added successfully.",
+        201: openapi.Schema(
+            type=openapi.TYPE_OBJECT,
+            properties={
+                "error": openapi.Schema(type=openapi.TYPE_BOOLEAN),
+                "detail": openapi.Schema(type=openapi.TYPE_STRING),
+                "product": openapi.Schema(type=openapi.TYPE_OBJECT),
+                "variants": openapi.Schema(type=openapi.TYPE_ARRAY, items=openapi.Schema(type=openapi.TYPE_OBJECT)),
+            },
+        ),
         400: "Bad request.",
-        401: "Unauthorized."
+        401: "Unauthorized.",
     }
 )
 @api_view(['POST'])
@@ -802,7 +815,55 @@ def add_product_with_variants(request, user_id):
     except Token.DoesNotExist:
         return Response({"error": "Invalid token"}, status=status.HTTP_401_UNAUTHORIZED)
 
-    # 🔥 Extract product fields directly
+    # Extract variants without mutating or deep-copying request.data
+    variants_list = None
+    if "variants" in request.data:
+        raw_variants = request.data.get("variants")
+        if isinstance(raw_variants, str):
+            if raw_variants.strip() == "":
+                variants_list = []
+            else:
+                try:
+                    parsed = json.loads(raw_variants)
+                except (ValueError, TypeError):
+                    return Response(
+                        {"error": True, "detail": {"variants": ["Variants must be a list of objects."]}},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if not isinstance(parsed, list) or any(not isinstance(v, dict) for v in parsed):
+                    return Response(
+                        {"error": True, "detail": {"variants": ["Variants must be a list of objects."]}},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                variants_list = [dict(v) for v in parsed]
+        elif isinstance(raw_variants, list):
+            if any(not isinstance(v, dict) for v in raw_variants):
+                return Response(
+                    {"error": True, "detail": {"variants": ["Variants must be a list of objects."]}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            variants_list = [dict(v) for v in raw_variants]
+        elif raw_variants is None:
+            variants_list = []
+        else:
+            return Response(
+                {"error": True, "detail": {"variants": ["Variants must be a list of objects."]}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+    else:
+        variants_by_index = {}
+        pattern = re.compile(r'^variants\[(\d+)\]\[(\w+)\]$')
+        for key, value in request.data.items():
+            match = pattern.match(key)
+            if match:
+                index, field = match.groups()
+                index = int(index)
+                if index not in variants_by_index:
+                    variants_by_index[index] = {}
+                variants_by_index[index][field] = value
+        variants_list = [variants_by_index[i] for i in sorted(variants_by_index.keys())]
+
+    # Extract product fields directly
     product_data = {
         "name": request.data.get("name"),
         "price": request.data.get("price"),
@@ -817,45 +878,28 @@ def add_product_with_variants(request, user_id):
     elif "gst_percent" in request.data:
         product_data["gst_percentage"] = request.data.get("gst_percent")
 
-    # Attach image if present
     if 'image' in request.FILES:
         product_data['image'] = request.FILES['image']
 
-    # Validate product
     product_serializer = ProductSerializer(data=product_data)
     if not product_serializer.is_valid():
         return Response({"error": True, "detail": product_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
-    product = product_serializer.save()
-
-    # 🔥 Extract variants dynamically
-    variants = {}
-    pattern = re.compile(r'^variants\[(\d+)\]\[(\w+)\]$')
-
-    for key, value in request.data.items():
-        match = pattern.match(key)
-        if match:
-            index, field = match.groups()
-            index = int(index)
-
-            if index not in variants:
-                variants[index] = {}
-
-            variants[index][field] = value
-
-    # Convert dict → list
-    variants_list = list(variants.values())
-
-    # Save variants
-    created_variants = []
-    for variant in variants_list:
-        variant["product"] = product.id
-
-        variant_serializer = ProductVariantSerializer(data=variant)
-        if variant_serializer.is_valid():
-            created_variants.append(variant_serializer.save())
-        else:
-            return Response({"error": True, "detail": variant_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+    with transaction.atomic():
+        product = product_serializer.save()
+        created_variants = []
+        for variant in variants_list:
+            v_data = dict(variant)
+            v_data["product"] = product.id
+            variant_serializer = ProductVariantSerializer(data=v_data)
+            if variant_serializer.is_valid():
+                created_variants.append(variant_serializer.save())
+            else:
+                transaction.set_rollback(True)
+                return Response(
+                    {"error": True, "detail": variant_serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
     return Response({
         "error": False,
@@ -1912,7 +1956,11 @@ def get_pending_stock_requests(request, outlet_id,user_id):
     
     try:
         # Fetch all pending stock requests for the given outlet
-        stock_requests = StockRequest.objects.filter(outlet_id=outlet_id, status='PENDING')
+        stock_requests = (
+            StockRequest.objects.filter(outlet_id=outlet_id, status='PENDING')
+            .select_related('product', 'product_variant__product')
+            .order_by('-timestamp', '-id')
+        )
 
         # Paginate the results
         paginator = PageNumberPagination()
@@ -2513,7 +2561,12 @@ def manage_employee_credentials(request, employee_id,user_id):
 @permission_classes([IsCompanyStaff])
 def get_company_orders(request, company_id):
     company = get_object_or_404(Company, id=company_id)
-    orders = Order.objects.filter(outlet__company=company).order_by('-order_date')
+    orders = (
+        Order.objects.filter(outlet__company=company)
+        .select_related('outlet')
+        .prefetch_related('items__product', 'items__product_variant__product', 'customers')
+        .order_by('-order_date')
+    )
 
     # 🔍 Filter by order number
     order_number = request.query_params.get('order_number')

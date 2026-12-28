@@ -2121,6 +2121,35 @@ def mark_items_stock_out(request, outlet_id):
 #             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
 #         )
 
+@swagger_auto_schema(
+    method="post",
+    operation_description=(
+        "Legacy card machine initiation endpoint. New apps should use the Pine Labs section."
+    ),
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=["amount"],
+        properties={
+            "amount": openapi.Schema(type=openapi.TYPE_NUMBER, description="Amount in rupees (positive number)"),
+            "outlet_id": openapi.Schema(type=openapi.TYPE_INTEGER, description="Optional outlet ID belonging to the user's company"),
+        },
+    ),
+    responses={
+        200: openapi.Schema(
+            type=openapi.TYPE_OBJECT,
+            properties={
+                "error": openapi.Schema(type=openapi.TYPE_BOOLEAN),
+                "detail": openapi.Schema(type=openapi.TYPE_STRING),
+                "order_number": openapi.Schema(type=openapi.TYPE_STRING),
+                "gateway_response": openapi.Schema(type=openapi.TYPE_OBJECT),
+            },
+        ),
+        400: "Bad request (missing or invalid amount).",
+        403: "Outlet not found for user's company.",
+        404: "User or outlet not found.",
+        500: "Plutus API or configuration error.",
+    },
+)
 @api_view(["POST"])
 @permission_classes([IsCompanyStaff])
 def upload_billed_transaction(request, user_id):
@@ -2211,7 +2240,10 @@ def upload_billed_transaction(request, user_id):
 
 @swagger_auto_schema(
     method="post",
-    operation_description="Check the status of a Plutus transaction using the PlutusTransactionReferenceID.",
+    operation_description=(
+        "Legacy endpoint to check the status of a Plutus transaction using its PlutusTransactionReferenceID. "
+        "New apps should use the Pine Labs section."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=["transaction_id"],
@@ -2220,9 +2252,15 @@ def upload_billed_transaction(request, user_id):
         },
     ),
     responses={
-        200: openapi.Response("Transaction status retrieved successfully."),
+        200: openapi.Schema(
+            type=openapi.TYPE_OBJECT,
+            properties={
+                "error": openapi.Schema(type=openapi.TYPE_BOOLEAN),
+                "status": openapi.Schema(type=openapi.TYPE_OBJECT),
+            },
+        ),
         400: "Bad request (missing transaction_id).",
-        404: "User not found.",
+        404: "User or outlet not found.",
         500: "Plutus API error.",
     },
 )
@@ -2279,7 +2317,10 @@ def get_transaction_status(request, user_id):
 
 @swagger_auto_schema(
     method="post",
-    operation_description="Cancel a billed transaction in Plutus API.",
+    operation_description=(
+        "Legacy endpoint to cancel a billed transaction in Plutus API. "
+        "New apps should use the Pine Labs section."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=["transaction_id", "amount"],
@@ -2289,9 +2330,15 @@ def get_transaction_status(request, user_id):
         },
     ),
     responses={
-        200: openapi.Response("Transaction cancelled successfully."),
+        200: openapi.Schema(
+            type=openapi.TYPE_OBJECT,
+            properties={
+                "error": openapi.Schema(type=openapi.TYPE_BOOLEAN),
+                "status": openapi.Schema(type=openapi.TYPE_OBJECT),
+            },
+        ),
         400: "Bad request (missing required fields).",
-        404: "User not found.",
+        404: "User or outlet not found.",
         500: "Plutus API error.",
     },
 )

@@ -7,9 +7,14 @@ class SupplierSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 class InventoryItemSerializer(serializers.ModelSerializer):
+    linked_variant_name = serializers.SerializerMethodField()
+
     class Meta:
         model = InventoryItem
         fields = '__all__'
+
+    def get_linked_variant_name(self, obj):
+        return obj.linked_variant.name if obj.linked_variant else None
 
 class StockTransactionSerializer(serializers.ModelSerializer):
     item_name = serializers.CharField(source='item.name', read_only=True)

@@ -1,6 +1,7 @@
 import os
 import json
 from drf_yasg import openapi
+from drf_yasg.generators import OpenAPISchemaGenerator
 from drf_yasg.inspectors import SwaggerAutoSchema
 
 # Load schema map
@@ -41,6 +42,9 @@ class CustomSwaggerAutoSchema(SwaggerAutoSchema):
                 'users': 'Users',
                 'helpdesk': 'Helpdesk',
                 'adminpanel': 'AdminPanel',
+                'pinelabsapi': 'Pine Labs',
+                'captainapi': 'Captain',
+                'menu_import': 'Menu Import',
             }
             
             if app_name in tag_map:
@@ -122,3 +126,17 @@ class CustomSwaggerAutoSchema(SwaggerAutoSchema):
                 wrapped_responses[status_code] = response
                 
         return wrapped_responses
+
+
+class TokenOpenAPISchemaGenerator(OpenAPISchemaGenerator):
+    def get_security_definitions(self):
+        return {
+            "Token": {
+                "type": "apiKey",
+                "name": "Authorization",
+                "in": "header",
+            }
+        }
+
+    def get_security_requirements(self, security_definitions=None):
+        return [{"Token": []}]

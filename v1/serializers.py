@@ -244,9 +244,31 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
 
 class StockRequestListSerializer(serializers.ModelSerializer):
+    product_name = serializers.SerializerMethodField()
+    product_variant_name = serializers.SerializerMethodField()
+
     class Meta:
         model = StockRequest
-        fields = ['id', 'product', 'product_variant', 'status', 'timestamp', 'updated_at']
+        fields = [
+            'id',
+            'product',
+            'product_name',
+            'product_variant',
+            'product_variant_name',
+            'status',
+            'timestamp',
+            'updated_at',
+        ]
+
+    def get_product_name(self, obj):
+        if obj.product:
+            return obj.product.name
+        if obj.product_variant and obj.product_variant.product:
+            return obj.product_variant.product.name
+        return None
+
+    def get_product_variant_name(self, obj):
+        return obj.product_variant.name if obj.product_variant else None
 
 
 
@@ -321,10 +343,33 @@ class ManageEmployeeCredentialsSerializer(serializers.Serializer):
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.SerializerMethodField()
+    product_variant_name = serializers.SerializerMethodField()
+
     class Meta:
         model = OrderItem
-        fields = ['id', 'product', 'product_variant', 'quantity', 'price', 'total_price', 'gst']
+        fields = [
+            'id',
+            'product',
+            'product_name',
+            'product_variant',
+            'product_variant_name',
+            'quantity',
+            'price',
+            'total_price',
+            'gst',
+        ]
         ref_name = 'PanelOrderItemSerializer'
+
+    def get_product_name(self, obj):
+        if obj.product:
+            return obj.product.name
+        if obj.product_variant and obj.product_variant.product:
+            return obj.product_variant.product.name
+        return None
+
+    def get_product_variant_name(self, obj):
+        return obj.product_variant.name if obj.product_variant else None
 
 class CustomerSerializer(serializers.ModelSerializer):
     class Meta:

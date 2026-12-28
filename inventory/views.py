@@ -76,7 +76,7 @@ def create_supplier(request, outlet_id):
 def list_inventory_items(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
-        items = InventoryItem.objects.filter(outlet=outlet)
+        items = InventoryItem.objects.filter(outlet=outlet).select_related('linked_variant')
         serializer = InventoryItemSerializer(items, many=True)
         return Response({
             'error': False,

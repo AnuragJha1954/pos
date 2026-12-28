@@ -152,10 +152,23 @@ class OrderListSerializer(serializers.ModelSerializer):
 
 
 class StockRequestSerializer(serializers.ModelSerializer):
+    product_name = serializers.SerializerMethodField()
+    product_variant_name = serializers.SerializerMethodField()
+
     class Meta:
         model = StockRequest
-        fields = ['product', 'product_variant', 'outlet']
-        read_only_fields = ['status', 'timestamp', 'updated_at']
+        fields = ['product', 'product_name', 'product_variant', 'product_variant_name', 'outlet']
+        read_only_fields = ['status', 'timestamp', 'updated_at', 'product_name', 'product_variant_name']
+
+    def get_product_name(self, obj):
+        if obj.product:
+            return obj.product.name
+        if obj.product_variant and obj.product_variant.product:
+            return obj.product_variant.product.name
+        return None
+
+    def get_product_variant_name(self, obj):
+        return obj.product_variant.name if obj.product_variant else None
 
     def validate(self, data):
         # Ensure that either product or product_variant is provided
