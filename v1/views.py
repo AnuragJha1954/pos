@@ -26,8 +26,9 @@ from firebase_admin import messaging
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from userauth.security import IsCompanyManager, IsCompanyStaff, OptionalTokenAuthentication
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.authtoken.models import Token
 from rest_framework.pagination import PageNumberPagination
@@ -121,7 +122,7 @@ User = get_user_model()
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def create_outlet(request, company_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -218,7 +219,7 @@ def create_outlet(request, company_id,user_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def grant_outlet_access(request, outlet_id, user_id,manager_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -276,7 +277,7 @@ def grant_outlet_access(request, outlet_id, user_id,manager_id):
     responses={200: OutletSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])  # Adjust as per your authentication
+@permission_classes([IsCompanyManager])  # Adjust as per your authentication
 def list_company_outlets(request, company_id, user_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -325,7 +326,7 @@ def list_company_outlets(request, company_id, user_id):
     responses={200: OutletSerializer()}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def get_outlet_detail(request, outlet_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -371,7 +372,7 @@ def get_outlet_detail(request, outlet_id,user_id):
     responses={200: OutletSerializer()}
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def update_outlet(request, outlet_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -423,7 +424,7 @@ def update_outlet(request, outlet_id,user_id):
     responses={200: openapi.Response(description="Outlet deleted successfully")}
 )
 @api_view(['DELETE'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def delete_outlet(request, outlet_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -494,7 +495,7 @@ def delete_outlet(request, outlet_id,user_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def create_employee(request, user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -576,7 +577,7 @@ def create_employee(request, user_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_product(request,user_id):
     # Authenticate the request
      # Manually handle token authentication
@@ -627,7 +628,7 @@ def add_product(request,user_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_product_variant(request,user_id):
     # Authenticate the request
      # Manually handle token authentication
@@ -739,7 +740,7 @@ def parse_form_data(data):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_product_with_variants(request, user_id):
     # Authenticate
     token_key = request.headers.get("Authorization")
@@ -875,7 +876,7 @@ def add_product_with_variants(request, user_id):
     }
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def edit_product(request, user_id, product_id):
     # Token authentication
     token_key = request.headers.get("Authorization")
@@ -919,7 +920,7 @@ def edit_product(request, user_id, product_id):
     }
 )
 @api_view(['DELETE'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def delete_product(request, user_id, product_id):
     # Token authentication
     token_key = request.headers.get("Authorization")
@@ -964,7 +965,7 @@ def delete_product(request, user_id, product_id):
     }
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def edit_product_variant(request, user_id, variant_id):
     # Token authentication
     token_key = request.headers.get("Authorization")
@@ -1009,7 +1010,7 @@ def edit_product_variant(request, user_id, variant_id):
     }
 )
 @api_view(['DELETE'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def delete_product_variant(request, user_id, variant_id):
     # Token authentication
     token_key = request.headers.get("Authorization")
@@ -1053,7 +1054,7 @@ class ProductPagination(PageNumberPagination):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_products(request, outlet_id):
 
     try:
@@ -1158,7 +1159,7 @@ def get_products(request, outlet_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_menu(request,user_id):
     # Authenticate the request
      # Manually handle token authentication
@@ -1215,7 +1216,7 @@ def add_menu(request,user_id):
     }
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def edit_menu(request, user_id, menu_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -1258,7 +1259,7 @@ def edit_menu(request, user_id, menu_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def duplicate_menu(request, user_id, menu_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -1313,7 +1314,7 @@ def duplicate_menu(request, user_id, menu_id):
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def toggle_menu(request, user_id, menu_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -1364,7 +1365,7 @@ def toggle_menu(request, user_id, menu_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_products_to_menu(request, user_id, menu_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -1415,7 +1416,7 @@ def add_products_to_menu(request, user_id, menu_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def remove_products_from_menu(request, user_id, menu_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -1460,7 +1461,7 @@ def remove_products_from_menu(request, user_id, menu_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_menu_products(request, user_id, menu_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -1506,7 +1507,7 @@ def get_menu_products(request, user_id, menu_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_outlet_menus(request, outlet_id,user_id):
     # Authenticate the request
      # Manually handle token authentication
@@ -1568,7 +1569,7 @@ def get_outlet_menus(request, outlet_id,user_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_menu_details(request, menu_id):
     try:
         # Check if the menu exists
@@ -1608,7 +1609,7 @@ def get_menu_details(request, menu_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_category(request, outlet_id,user_id):
     # Authenticate the request
      # Manually handle token authentication
@@ -1689,7 +1690,7 @@ def add_category(request, outlet_id,user_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_categories_by_outlet(request, outlet_id, user_id):
     # Authenticate the request
     token_key = request.headers.get("Authorization")
@@ -1763,7 +1764,7 @@ def get_categories_by_outlet(request, outlet_id, user_id):
     }
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_profile(request, employee_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -1840,6 +1841,7 @@ def update_profile(request, employee_id,user_id):
     }
 )
 @api_view(['GET'])
+@permission_classes([IsCompanyStaff])
 def get_pending_stock_requests(request, outlet_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -1900,6 +1902,7 @@ def get_pending_stock_requests(request, outlet_id,user_id):
     }
 )
 @api_view(['PATCH'])
+@permission_classes([IsCompanyStaff])
 def approve_stock_requests(request, outlet_id,user_id):
     # Manually handle token authentication
     token_key = request.headers.get("Authorization")
@@ -2003,7 +2006,7 @@ def approve_stock_requests(request, outlet_id,user_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_employees_by_user(request, user_id):
     # Check for Authorization token
     token_key = request.headers.get("Authorization")
@@ -2091,7 +2094,7 @@ def get_employees_by_user(request, user_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def toggle_employee_status(request, employee_id):
     # Authorization check
     token_key = request.headers.get("Authorization")
@@ -2161,7 +2164,7 @@ def toggle_employee_status(request, employee_id):
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def update_employee_permissions(request,user_id, employee_id):
     # Check for Authorization token
     token_key = request.headers.get("Authorization")
@@ -2223,7 +2226,7 @@ def update_employee_permissions(request,user_id, employee_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def get_employee_credentials(request, employee_id,user_id):
     # Check for Authorization token
     token_key = request.headers.get("Authorization")
@@ -2280,7 +2283,7 @@ def get_employee_credentials(request, employee_id,user_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def manage_employee_credentials(request, employee_id,user_id):
      # Check for Authorization token
     token_key = request.headers.get("Authorization")
@@ -2421,7 +2424,7 @@ def manage_employee_credentials(request, employee_id,user_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_company_orders(request, company_id):
     company = get_object_or_404(Company, id=company_id)
     orders = Order.objects.filter(outlet__company=company).order_by('-order_date')
@@ -2490,7 +2493,7 @@ def get_company_orders(request, company_id):
     responses={200: OrderDetailSerializer()}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_order_details_by_number(request, order_number):
     order = get_object_or_404(Order, order_number=order_number)
     serializer = OrderDetailSerializer(order)
@@ -2511,6 +2514,7 @@ def get_order_details_by_number(request, order_number):
     responses={200: 'HTML bill rendered'}
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def generate_order_bill(request, order_number):
     order = get_object_or_404(Order, order_number=order_number)
@@ -2586,7 +2590,7 @@ def generate_order_bill(request, order_number):
     operation_description="Add a refund note to an order using the order number and mark order as REFUNDED."
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_refund_note(request, order_number):
     try:
         order = Order.objects.get(order_number=order_number)
@@ -2619,7 +2623,7 @@ def add_refund_note(request, order_number):
     operation_description="Retrieve all refund notes for a given order by order number."
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_refund_notes_by_order(request, order_number):
     try:
         order = Order.objects.get(order_number=order_number)
@@ -2646,7 +2650,7 @@ def get_refund_notes_by_order(request, order_number):
     operation_description="Cancel an order using its order number. Updates the status to CANCELLED."
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def cancel_order(request, order_number):
     try:
         order = Order.objects.get(order_number=order_number)
@@ -2735,7 +2739,7 @@ class FlatPagination(PageNumberPagination):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def list_company_customers(request, company_id):
     outlet_id = request.query_params.get('outlet_id')
     search_query = request.query_params.get('phone_number', '')
@@ -2829,7 +2833,7 @@ def list_company_customers(request, company_id):
     }
 )
 @api_view(['PUT', 'PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def edit_category(request, outlet_id, user_id, category_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -2884,7 +2888,7 @@ def edit_category(request, outlet_id, user_id, category_id):
     }
 )
 @api_view(['DELETE'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def delete_category(request, outlet_id, user_id, category_id):
     token_key = request.headers.get("Authorization")
     if not token_key:
@@ -3112,7 +3116,7 @@ def delete_category(request, outlet_id, user_id, category_id):
     tags=['Company']
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def toggle_gst_status(request, company_id):
     try:
         company = Company.objects.get(id=company_id)
@@ -3303,7 +3307,7 @@ dashboard_response_schema = openapi.Schema(
     tags=['Dashboard']
 )
 @api_view(["GET"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def dashboard_data(request, company_id):
 
     try:
@@ -3680,7 +3684,7 @@ from .models import (
     }
 )
 @api_view(["GET"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def sales_report_sample(request, outlet_id):
 
     orders = Order.objects.filter(outlet_id=outlet_id)
@@ -3791,7 +3795,7 @@ def sales_report_sample(request, outlet_id):
     }
 )
 @api_view(["GET"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def orders_report_sample(request, outlet_id):
 
     orders = Order.objects.filter(outlet_id=outlet_id)
@@ -3904,7 +3908,7 @@ def orders_report_sample(request, outlet_id):
     }
 )
 @api_view(["GET"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def customers_report_sample(request, outlet_id):
 
     customers = Customer.objects.filter(
@@ -4030,7 +4034,7 @@ def customers_report_sample(request, outlet_id):
     }
 )
 @api_view(["GET"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def outlet_report_sample(request, company_id):
 
     outlets = Outlet.objects.filter(company_id=company_id)
@@ -4131,6 +4135,7 @@ def outlet_report_sample(request, company_id):
     responses={200: "Printer configuration saved."}
 )
 @api_view(["POST"])
+@permission_classes([IsCompanyStaff])
 def set_printer_config(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -4168,6 +4173,7 @@ def set_printer_config(request, outlet_id):
     }
 )
 @api_view(["GET"])
+@permission_classes([IsCompanyStaff])
 def get_printer_config(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -4232,7 +4238,7 @@ def update_user_plan(request):
     responses={200: "Table created"}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_table(request):
     try:
         data = request.data
@@ -4268,7 +4274,7 @@ def create_table(request):
     responses={200: "Tables fetched"}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_tables(request, outlet_id):
     try:
         tables = Table.objects.filter(outlet_id=outlet_id)
@@ -4309,7 +4315,7 @@ def get_tables(request, outlet_id):
     responses={200: "Table updated"}
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_table(request, table_id):
     try:
         table = Table.objects.get(id=table_id)
@@ -4357,7 +4363,7 @@ def update_table(request, table_id):
     responses={200: "Expense created"}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_expense(request):
     try:
         data = request.data
@@ -4390,7 +4396,7 @@ def create_expense(request):
     responses={200: "Expenses fetched"}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_expenses(request, outlet_id):
     try:
         expenses = Expense.objects.filter(outlet_id=outlet_id)
@@ -4430,7 +4436,7 @@ def get_expenses(request, outlet_id):
     responses={200: "Expense updated"}
 )
 @api_view(['PUT'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_expense(request, expense_id):
     try:
         expense = Expense.objects.get(id=expense_id)
@@ -4537,7 +4543,7 @@ QR Scan → `pending_counter_confirmation` → `running_kot` → `running` → `
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_table_status(request, table_id):
     try:
         table = Table.objects.get(id=table_id)
@@ -4655,7 +4661,7 @@ def get_filtered_orders(outlet_id, request):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def daily_sales_report(request, outlet_id):
 
     qs = get_filtered_orders(outlet_id, request)
@@ -4675,7 +4681,7 @@ def daily_sales_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def outlet_sales_report(request, outlet_id):
 
     qs = get_filtered_orders(outlet_id, request)
@@ -4693,7 +4699,7 @@ def outlet_sales_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def hourly_sales_report(request, outlet_id):
 
     qs = get_filtered_orders(outlet_id, request)
@@ -4711,7 +4717,7 @@ def hourly_sales_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def order_status_report(request, outlet_id):
 
     qs = get_filtered_orders(outlet_id, request)
@@ -4729,7 +4735,7 @@ def order_status_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def payment_status_report(request, outlet_id):
 
     qs = get_filtered_orders(outlet_id, request)
@@ -4747,7 +4753,7 @@ def payment_status_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def payment_mode_analysis(request, outlet_id):
 
     qs = OrderPayment.objects.select_related('order')
@@ -4772,7 +4778,7 @@ def payment_mode_analysis(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def pending_payments_report(request, outlet_id):
 
     qs = get_filtered_orders(
@@ -4795,7 +4801,7 @@ def pending_payments_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def top_products(request, outlet_id):
 
     qs = OrderItem.objects.select_related(
@@ -4825,7 +4831,7 @@ def top_products(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def product_revenue(request, outlet_id):
 
     qs = OrderItem.objects.select_related('order')
@@ -4852,7 +4858,7 @@ def product_revenue(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def variant_performance(request, outlet_id):
 
     qs = OrderItem.objects.select_related('order')
@@ -4879,7 +4885,7 @@ def variant_performance(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def category_sales(request, outlet_id):
 
     qs = OrderItem.objects.select_related(
@@ -4909,7 +4915,7 @@ def category_sales(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def veg_nonveg(request, outlet_id):
 
     qs = OrderItem.objects.select_related(
@@ -4939,7 +4945,7 @@ def veg_nonveg(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def kot_volume(request, outlet_id):
 
     qs = KOT.objects.select_related('order')
@@ -4966,7 +4972,7 @@ def kot_volume(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def table_kot(request, outlet_id):
 
     qs = KOT.objects.select_related(
@@ -4996,7 +5002,7 @@ def table_kot(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def kitchen_efficiency(request, outlet_id):
 
     qs = OrderItem.objects.select_related('order')
@@ -5021,7 +5027,7 @@ def kitchen_efficiency(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def kot_turnaround(request, outlet_id):
 
     qs = KOT.objects.select_related('order')
@@ -5049,7 +5055,7 @@ def kot_turnaround(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def table_turnover(request, outlet_id):
 
     qs = get_filtered_orders(outlet_id, request)
@@ -5069,7 +5075,7 @@ def table_turnover(request, outlet_id):
 
 @swagger_auto_schema(method='get')
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def table_utilization(request, outlet_id):
 
     data = Table.objects.filter(
@@ -5087,7 +5093,7 @@ def table_utilization(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def expense_vs_revenue(request, outlet_id):
 
     qs = get_filtered_orders(
@@ -5117,7 +5123,7 @@ def expense_vs_revenue(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def refund_analysis(request, outlet_id):
 
     qs = RefundNote.objects.select_related('order')
@@ -5144,7 +5150,7 @@ def refund_analysis(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def customer_repeat_report(request, outlet_id):
 
     qs = get_filtered_orders(
@@ -5182,7 +5188,7 @@ def customer_repeat_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def avg_order_value_trend(request, outlet_id):
 
     qs = get_filtered_orders(
@@ -5207,7 +5213,7 @@ def avg_order_value_trend(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def peak_days_report(request, outlet_id):
 
     qs = get_filtered_orders(
@@ -5230,7 +5236,7 @@ def peak_days_report(request, outlet_id):
 
 @swagger_auto_schema(method='get', manual_parameters=common_params)
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def coupon_impact_report(request, outlet_id):
 
     qs = get_filtered_orders(
@@ -5256,7 +5262,7 @@ def coupon_impact_report(request, outlet_id):
 
 @swagger_auto_schema(method='get')
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def stockout_impact_report(request, outlet_id):
 
     data = Product.objects.filter(
@@ -5299,7 +5305,7 @@ def stockout_impact_report(request, outlet_id):
     tags=['AddOns']
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_user_addons(request, user_id):
     from django.contrib.auth import get_user_model
     User = get_user_model()

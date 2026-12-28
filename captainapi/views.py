@@ -2,7 +2,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
-from userauth.security import IsAuthenticatedAndPlanActive
+from userauth.security import IsAuthenticatedAndPlanActive, IsCompanyStaff
 from v1.models import OutletAccess, Table, Menu, Order, OrderItem, Employee
 from qr.views import product_list as qr_product_list
 from counterapi.views import place_order as counter_place_order
@@ -22,7 +22,7 @@ def check_outlet_access(user, outlet_id):
     operation_description="Fetch all tables and their statuses for the given outlet."
 )
 @api_view(['GET'])
-@permission_classes([IsAuthenticatedAndPlanActive])
+@permission_classes([IsAuthenticatedAndPlanActive, IsCompanyStaff])
 def get_tables(request, outlet_id):
     if not check_outlet_access(request.user, outlet_id):
         return Response({'error': True, 'message': 'Access denied to this outlet'}, status=403)
@@ -59,7 +59,7 @@ def get_tables(request, outlet_id):
     operation_description="Fetch the complete product catalog for the given outlet."
 )
 @api_view(['GET'])
-@permission_classes([IsAuthenticatedAndPlanActive])
+@permission_classes([IsAuthenticatedAndPlanActive, IsCompanyStaff])
 def get_products(request, outlet_id):
     if not check_outlet_access(request.user, outlet_id):
         return Response({'error': True, 'message': 'Access denied to this outlet'}, status=403)
@@ -75,7 +75,7 @@ def get_products(request, outlet_id):
     operation_description="Punch a new order or add items to an existing table. This internally hands off to the main counter place_order method."
 )
 @api_view(['POST'])
-@permission_classes([IsAuthenticatedAndPlanActive])
+@permission_classes([IsAuthenticatedAndPlanActive, IsCompanyStaff])
 def place_order(request, outlet_id):
     if not check_outlet_access(request.user, outlet_id):
         return Response({'error': True, 'message': 'Access denied to this outlet'}, status=403)
@@ -99,7 +99,7 @@ def place_order(request, outlet_id):
     ]
 )
 @api_view(['GET'])
-@permission_classes([IsAuthenticatedAndPlanActive])
+@permission_classes([IsAuthenticatedAndPlanActive, IsCompanyStaff])
 def get_active_order(request, outlet_id):
     if not check_outlet_access(request.user, outlet_id):
         return Response({'error': True, 'message': 'Access denied to this outlet'}, status=403)
@@ -148,7 +148,7 @@ def get_active_order(request, outlet_id):
     operation_description="Mark an order as Payment Pending to alert the counter."
 )
 @api_view(['POST'])
-@permission_classes([IsAuthenticatedAndPlanActive])
+@permission_classes([IsAuthenticatedAndPlanActive, IsCompanyStaff])
 def request_checkout(request, outlet_id, order_id):
     if not check_outlet_access(request.user, outlet_id):
         return Response({'error': True, 'message': 'Access denied to this outlet'}, status=403)

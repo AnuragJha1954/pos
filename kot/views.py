@@ -1,10 +1,10 @@
 from django.shortcuts import render
 
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
-from userauth.security import HasKOTAccess, get_active_plan_assignment, get_user_company
+from userauth.security import HasKOTAccess, IsCompanyStaff, OptionalTokenAuthentication, get_active_plan_assignment, get_user_company
 from v1.order_status import (
     KITCHEN_STATUSES,
     STATUS_COMPLETED,
@@ -45,7 +45,7 @@ from .serializers import (
     responses={200: OrderSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([HasKOTAccess])
+@permission_classes([HasKOTAccess, IsCompanyStaff])
 def get_orders_for_kot(request, outlet_id):
     orders = Order.objects.filter(
         outlet_id=outlet_id,
@@ -68,7 +68,7 @@ def get_orders_for_kot(request, outlet_id):
     }
 )
 @api_view(['PATCH'])
-@permission_classes([HasKOTAccess])
+@permission_classes([HasKOTAccess, IsCompanyStaff])
 def change_order_status_to_processing(request, order_id):
     try:
         # Fetch the order by ID
@@ -115,7 +115,7 @@ def change_order_status_to_processing(request, order_id):
     }
 )
 @api_view(['PATCH'])
-@permission_classes([HasKOTAccess])
+@permission_classes([HasKOTAccess, IsCompanyStaff])
 def change_order_status_to_completed(request, order_id):
     try:
         # Fetch the order by ID
@@ -173,6 +173,7 @@ def change_order_status_to_completed(request, order_id):
     }
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def kot_login(request):
     try:
@@ -280,7 +281,7 @@ def kot_login(request):
     responses={200: openapi.Response(description="Device removed")}
 )
 @api_view(['POST'])
-@permission_classes([HasKOTAccess])
+@permission_classes([HasKOTAccess, IsCompanyStaff])
 def deregister_kot_device(request):
     try:
         device_id = request.data.get("device_id")
@@ -327,6 +328,7 @@ def deregister_kot_device(request):
     }
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def check_kot_status(request):
     try:

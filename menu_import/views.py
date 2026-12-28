@@ -5,7 +5,7 @@ from django.conf import settings
 from rest_framework.decorators import api_view, permission_classes, parser_classes
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
-from userauth.security import IsAuthenticatedAndPlanActive
+from userauth.security import IsAuthenticatedAndPlanActive, IsCompanyStaff
 from v1.models import Outlet, OutletAccess, Category, Product, ProductVariant, Menu, Employee
 import google.generativeai as genai
 from drf_yasg.utils import swagger_auto_schema
@@ -44,7 +44,7 @@ def encode_image(file_obj):
     }
 )
 @api_view(['POST'])
-@permission_classes([IsAuthenticatedAndPlanActive])
+@permission_classes([IsAuthenticatedAndPlanActive, IsCompanyStaff])
 @parser_classes([MultiPartParser, FormParser])
 def import_menu_from_image(request, outlet_id):
     try:

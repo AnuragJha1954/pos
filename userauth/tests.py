@@ -305,6 +305,7 @@ class PlansAndMiddlewareTests(TestCase):
             f"/v1/panel/api/company/{self.company.id}/toggle-gst/",
             {"gst_enabled": False},
             format="json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
         )
         self.assertEqual(res_off.status_code, 200)
         self.assertFalse(res_off.json()["gst_enabled"])
@@ -313,6 +314,7 @@ class PlansAndMiddlewareTests(TestCase):
             f"/v1/panel/api/company/{self.company.id}/toggle-gst/",
             {"gst_enabled": True},
             format="json",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
         )
         self.assertEqual(res_on.status_code, 200)
         self.assertTrue(res_on.json()["gst_enabled"])
@@ -336,7 +338,10 @@ class PlansAndMiddlewareTests(TestCase):
         )
         self.company.has_kot_bill = False
         self.company.save()
-        res_print = self.client.post(f"/v1/counter/api/orders/{order.order_number}/print-kot/")
+        res_print = self.client.post(
+            f"/v1/counter/api/orders/{order.order_number}/print-kot/",
+            HTTP_AUTHORIZATION=f"Token {token.key}",
+        )
         self.assertEqual(res_print.status_code, 403)
         self.assertEqual(res_print.json()["code"], "KOT_BILL_DISABLED")
 

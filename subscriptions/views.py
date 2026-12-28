@@ -2,8 +2,9 @@ import razorpay
 from django.conf import settings
 from django.shortcuts import render
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
+from userauth.security import OptionalTokenAuthentication
 from rest_framework.response import Response
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
@@ -26,6 +27,7 @@ from .models import SubscriptionTransaction
     responses={200: "Order created successfully", 400: "Bad Request"}
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def create_subscription_order(request):
     plan_id = request.data.get('plan_id')
@@ -96,6 +98,7 @@ def create_subscription_order(request):
     responses={200: "Payment verified successfully", 400: "Bad Request"}
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def verify_subscription_payment(request):
     razorpay_order_id = request.data.get('razorpay_order_id')

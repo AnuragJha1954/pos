@@ -49,8 +49,8 @@ def get_active_plan_assignment(user, employee=None):
 class RawTokenAuthentication(TokenAuthentication):
     """
     Custom authentication class that allows the token to be sent directly
-    in the Authorization header without the 'Token ' prefix.
-    It checks both 'Token <key>' and '<key>' formats.
+    in the Authorization header without a prefix, or with 'Token ' / 'Bearer '
+    in any letter case.
     """
     keyword = 'Token'
 
@@ -60,17 +60,25 @@ class RawTokenAuthentication(TokenAuthentication):
         if not auth:
             return None
 
-        # Split the header to see if it has the keyword
         auth_parts = auth.split()
 
         if len(auth_parts) == 1:
-            # It's a raw token
             return self.authenticate_credentials(auth_parts[0])
-        elif len(auth_parts) == 2 and auth_parts[0] == self.keyword:
-            # It's a standard DRF Token
+        elif len(auth_parts) == 2 and auth_parts[0].lower() in ('token', 'bearer'):
             return self.authenticate_credentials(auth_parts[1])
         else:
-            # Invalid format
+            return None
+
+
+class OptionalTokenAuthentication(RawTokenAuthentication):
+    """
+    Accepts a valid token if provided, but treats missing or invalid tokens
+    as unauthenticated rather than raising 401.
+    """
+    def authenticate(self, request):
+        try:
+            return super().authenticate(request)
+        except exceptions.AuthenticationFailed:
             return None
 
 
@@ -113,3 +121,66 @@ class HasKOTAccess(BasePermission):
         raise exceptions.PermissionDenied(
             "KOT is not enabled for this company. Please contact support."
         )
+
+
+EMPLOYEE_INACTIVE_MSG = "Your account is deactivated. Please contact your manager."
+COMPANY_MISMATCH_MSG = "You do not have access to this data."
+MANAGER_ONLY_MSG = "Only a manager can do this."
+
+
+def _structured_permission_denied(code, message):
+    return exceptions.PermissionDenied(
+        {
+            "error": True,
+            "code": code,
+            "message": message,
+            "detail": message,
+        }
+    )
+
+
+class IsCompanyStaff(BasePermission):
+    """
+    Requires an authenticated, active user belonging to a company, and ensures
+    every record referenced in the request belongs to that company.
+    """
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+
+        if request.user.is_superuser:
+            return True
+
+        employee = Employee.objects.filter(user=request.user).select_related('company').first()
+        if not request.user.is_active or (employee is not None and not employee.is_active):
+            raise _structured_permission_denied("EMPLOYEE_INACTIVE", EMPLOYEE_INACTIVE_MSG)
+
+        user_company = get_user_company(request.user, employee=employee)
+        if user_company is None:
+            raise _structured_permission_denied("COMPANY_MISMATCH", COMPANY_MISMATCH_MSG)
+
+        from userauth.company_resolver import resolve_all_companies_from_request
+        for company in resolve_all_companies_from_request(request):
+            if company.id != user_company.id:
+                raise _structured_permission_denied("COMPANY_MISMATCH", COMPANY_MISMATCH_MSG)
+
+        return True
+
+
+class IsCompanyManager(IsCompanyStaff):
+    """
+    Requires IsCompanyStaff plus manager role (on Employee or user).
+    """
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+
+        if request.user.is_superuser:
+            return True
+
+        employee = Employee.objects.filter(user=request.user).first()
+        role = (employee.role if employee is not None else getattr(request.user, 'role', None)) or ""
+        if role.strip().lower() != "manager":
+            raise _structured_permission_denied("MANAGER_ONLY", MANAGER_ONLY_MSG)
+
+        return True

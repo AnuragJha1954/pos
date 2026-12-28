@@ -8,7 +8,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from userauth.security import get_user_company
+from userauth.security import IsCompanyStaff, get_user_company
 from v1.models import Order, Outlet
 from .models import PineLabsTransaction
 from .services import (
@@ -67,7 +67,7 @@ def _check_outlet_and_pinelabs_access(request, outlet):
     tags=["PineLabs"],
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCompanyStaff])
 def initiate_transaction(request, outlet_id):
     outlet = get_object_or_404(Outlet.objects.select_related("company"), id=outlet_id)
     denied = _check_outlet_and_pinelabs_access(request, outlet)
@@ -115,7 +115,7 @@ def initiate_transaction(request, outlet_id):
     tags=["PineLabs"],
 )
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCompanyStaff])
 def transaction_status(request, outlet_id, transaction_id):
     outlet = get_object_or_404(Outlet.objects.select_related("company"), id=outlet_id)
     denied = _check_outlet_and_pinelabs_access(request, outlet)
@@ -142,7 +142,7 @@ def transaction_status(request, outlet_id, transaction_id):
     tags=["PineLabs"],
 )
 @api_view(["POST"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCompanyStaff])
 def cancel_transaction_view(request, outlet_id, transaction_id):
     outlet = get_object_or_404(Outlet.objects.select_related("company"), id=outlet_id)
     denied = _check_outlet_and_pinelabs_access(request, outlet)
@@ -178,7 +178,7 @@ def cancel_transaction_view(request, outlet_id, transaction_id):
     tags=["PineLabs"],
 )
 @api_view(["GET"])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCompanyStaff])
 def order_latest_transaction(request, order_id):
     order = get_object_or_404(Order.objects.select_related("outlet__company"), id=order_id)
     denied = _check_outlet_and_pinelabs_access(request, order.outlet)

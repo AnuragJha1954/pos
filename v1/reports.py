@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from userauth.security import IsCompanyStaff
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 from collections import defaultdict
@@ -52,7 +53,7 @@ def get_date_range(request):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="1. Comprehensive Sales & Revenue Analytics")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def comprehensive_sales_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -119,7 +120,7 @@ def comprehensive_sales_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="2. Menu & Product Performance Analytics")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def menu_performance_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -205,7 +206,7 @@ def menu_performance_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="3. Kitchen Efficiency & KOT Analytics")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def kitchen_efficiency_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -257,7 +258,7 @@ def kitchen_efficiency_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="4. Table & Dine-in Utilization Report")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def table_utilization_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -308,7 +309,7 @@ def table_utilization_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="5. Customer Retention & Loyalty Report")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def customer_retention_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
 
@@ -402,7 +403,7 @@ from django.db.models import Max # Missed import above
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="6. Payment & Cash Flow Analytics")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def payment_analytics_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -456,7 +457,7 @@ def payment_analytics_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="7. Expense & Profitability Report")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def expense_profitability_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -513,7 +514,7 @@ def expense_profitability_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="8. Staff & Shift Performance Report")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def staff_performance_report(request, outlet_id):
     outlet = Outlet.objects.filter(id=outlet_id).first()
     employees = Employee.objects.filter(company=outlet.company) if outlet else Employee.objects.none()
@@ -558,7 +559,7 @@ def staff_performance_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="9. Inventory & Stockout Impact Analytics")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def inventory_stockout_report(request, outlet_id):
     # Basic stockout tracking
     stockouts = Product.objects.filter(
@@ -590,7 +591,7 @@ def inventory_stockout_report(request, outlet_id):
 # =========================================================
 @swagger_auto_schema(method='get', operation_summary="10. Discount & Coupon Impact Analytics")
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def discount_impact_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     
@@ -637,7 +638,7 @@ def discount_impact_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param, status_param, order_type_param, payment_mode_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def comprehensive_sales_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     orders = Order.objects.filter(
@@ -709,7 +710,7 @@ def comprehensive_sales_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param, category_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def menu_performance_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     order_items = OrderItem.objects.filter(
@@ -788,7 +789,7 @@ def menu_performance_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def kitchen_efficiency_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     kots = KOT.objects.filter(
@@ -838,7 +839,7 @@ def kitchen_efficiency_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param, status_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def table_utilization_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     tables = Table.objects.filter(outlet_id=outlet_id)
@@ -904,7 +905,7 @@ def table_utilization_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def customer_retention_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     orders = Order.objects.filter(
@@ -980,7 +981,7 @@ def customer_retention_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param, payment_mode_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def payment_analytics_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     payments = OrderPayment.objects.filter(
@@ -1036,7 +1037,7 @@ def payment_analytics_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def expense_profitability_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     expenses = Expense.objects.filter(
@@ -1087,7 +1088,7 @@ def expense_profitability_tabular_report(request, outlet_id):
     manual_parameters=[search_param, role_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def staff_performance_tabular_report(request, outlet_id):
     outlet = Outlet.objects.filter(id=outlet_id).first()
     employees = Employee.objects.filter(company=outlet.company) if outlet else Employee.objects.none()
@@ -1144,7 +1145,7 @@ def staff_performance_tabular_report(request, outlet_id):
     manual_parameters=[search_param, category_param, stock_status_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def inventory_stockout_tabular_report(request, outlet_id):
     products = Product.objects.filter(outlet_id=outlet_id)
 
@@ -1214,7 +1215,7 @@ def inventory_stockout_tabular_report(request, outlet_id):
     manual_parameters=[start_date_param, end_date_param, search_param]
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def discount_impact_tabular_report(request, outlet_id):
     start_date, end_date = get_date_range(request)
     coupon_payments = OrderPayment.objects.filter(

@@ -11,10 +11,11 @@ import os
 from decimal import Decimal
 
 from rest_framework.response import Response
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.pagination import PageNumberPagination
 from rest_framework import status
+from userauth.security import IsCompanyManager, IsCompanyStaff, OptionalTokenAuthentication
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -92,6 +93,7 @@ from .serializers import (
     }
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def category_list(request, outlet_id):
     try:
@@ -123,6 +125,7 @@ def category_list(request, outlet_id):
 
 
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @swagger_auto_schema(
     operation_summary="List all products",
     operation_description="Retrieve a list of all products with their details and associated variants. Optionally filter by category name using case-insensitive containment.",
@@ -393,6 +396,7 @@ def generate_order_number(length=12):
 
 
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @swagger_auto_schema(
     operation_summary="Place an order",
     operation_description="Create a new order with the provided details and items. Order number is generated randomly.",
@@ -772,6 +776,7 @@ special_menu_get_response = openapi.Schema(
     },
 )
 @api_view(["GET"])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def get_special_menu(request, outlet_id):
 
@@ -837,7 +842,7 @@ def get_special_menu(request, outlet_id):
     },
 )
 @api_view(["POST"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_banner(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -858,6 +863,7 @@ def create_banner(request, outlet_id):
     responses={200: AdvertisementBannerSerializer(many=True)},
 )
 @api_view(["GET"])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def list_banners(request, outlet_id):
     banners = AdvertisementBanner.objects.filter(outlet_id=outlet_id)
@@ -872,6 +878,7 @@ def list_banners(request, outlet_id):
     responses={200: AdvertisementBannerSerializer, 404: "Banner not found."},
 )
 @api_view(["GET"])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def get_banner(request, banner_id):
     try:
@@ -891,7 +898,7 @@ def get_banner(request, banner_id):
     responses={200: "Banner updated successfully.", 400: "Bad request.", 404: "Banner not found."},
 )
 @api_view(["PUT"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_banner(request, banner_id):
     try:
         banner = AdvertisementBanner.objects.get(id=banner_id)
@@ -912,7 +919,7 @@ def update_banner(request, banner_id):
     responses={204: "Banner deleted successfully.", 404: "Banner not found."},
 )
 @api_view(["DELETE"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def delete_banner(request, banner_id):
     try:
         banner = AdvertisementBanner.objects.get(id=banner_id)
@@ -951,6 +958,7 @@ def delete_banner(request, banner_id):
     }
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def active_coupons(request,outlet_id):
     try:
@@ -999,6 +1007,7 @@ def active_coupons(request,outlet_id):
     }
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def get_razorpay_credentials(request, outlet_id):
     try:
@@ -1042,6 +1051,7 @@ def get_razorpay_credentials(request, outlet_id):
     responses={200: OutletSerializer()}
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def get_outlet_details(request, outlet_id):
     # Retrieve the outlet object or return 404 if not found
@@ -1101,7 +1111,7 @@ def get_outlet_details(request, outlet_id):
     operation_summary="Add or update Razorpay credentials for an outlet"
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def add_or_update_razorpay_credentials(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -1141,7 +1151,7 @@ def add_or_update_razorpay_credentials(request, outlet_id):
     operation_summary="Add or update QR customization settings for an outlet"
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_or_update_qr_customization(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -1214,7 +1224,7 @@ special_menu_response = openapi.Schema(
     },
 )
 @api_view(["POST"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_special_menu(request, outlet_id):
 
     try:
@@ -1344,7 +1354,7 @@ product_id_param = openapi.Parameter(
     },
 )
 @api_view(["POST"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_product_to_special_menu(request, menu_id, product_id):
     try:
         menu = SpecialMenu.objects.get(id=menu_id)
@@ -1379,7 +1389,7 @@ def add_product_to_special_menu(request, menu_id, product_id):
     },
 )
 @api_view(["DELETE"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def remove_product_from_special_menu(request, menu_id, product_id):
     try:
         menu = SpecialMenu.objects.get(id=menu_id)
@@ -1435,7 +1445,7 @@ update_name_response = openapi.Schema(
     operation_summary="Update the name of the special menu for an outlet"
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_special_menu_name(request, outlet_id):
     try:
         outlet = Outlet.objects.filter(id=outlet_id).first()
@@ -1549,7 +1559,7 @@ Each QR contains:
 )
 @csrf_exempt
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def generate_table_qrs(request, outlet_id):
 
     try:
@@ -1903,7 +1913,7 @@ def generate_table_qrs(request, outlet_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_colors_to_palette(request, outlet_id):
     try:
         customization = QRCustomization.objects.get(outlet_id=outlet_id)
@@ -1964,7 +1974,7 @@ def add_colors_to_palette(request, outlet_id):
     }
 )
 @api_view(['DELETE'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def remove_colors_from_palette(request, outlet_id):
     try:
         customization = QRCustomization.objects.get(outlet_id=outlet_id)
@@ -2056,6 +2066,7 @@ def remove_colors_from_palette(request, outlet_id):
     }
 )
 @api_view(['GET'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def get_qr_customization(request, outlet_id):
     try:
@@ -2116,7 +2127,7 @@ def get_qr_customization(request, outlet_id):
             "detail": str(e)
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def toggle_qr_razorpay(request, outlet_id):
     try:
         qr_customization, created = QRCustomization.objects.get_or_create(outlet_id=outlet_id)

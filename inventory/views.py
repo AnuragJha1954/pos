@@ -1,5 +1,6 @@
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
+from userauth.security import IsCompanyStaff
 from rest_framework.response import Response
 from rest_framework import status
 from drf_yasg.utils import swagger_auto_schema
@@ -23,7 +24,7 @@ from v1.models import Outlet
     responses={200: SupplierSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def list_suppliers(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -43,7 +44,7 @@ def list_suppliers(request, outlet_id):
     responses={201: SupplierSerializer}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_supplier(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -71,7 +72,7 @@ def create_supplier(request, outlet_id):
     responses={200: InventoryItemSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def list_inventory_items(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -91,7 +92,7 @@ def list_inventory_items(request, outlet_id):
     responses={201: InventoryItemSerializer}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_inventory_item(request, outlet_id):
     try:
         outlet = Outlet.objects.get(id=outlet_id)
@@ -120,7 +121,7 @@ def create_inventory_item(request, outlet_id):
     responses={201: StockTransactionSerializer}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_stock_transaction(request):
     serializer = StockTransactionSerializer(data=request.data)
     if serializer.is_valid():
@@ -151,7 +152,7 @@ def add_stock_transaction(request):
     responses={200: StockTransactionSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def list_stock_transactions(request, item_id):
     try:
         item = InventoryItem.objects.get(id=item_id)
@@ -175,7 +176,7 @@ def list_stock_transactions(request, item_id):
     responses={200: openapi.Response("Success message")}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def mark_out_of_stock(request):
     """
     Manually mark multiple inventory items as out of stock.
@@ -223,7 +224,7 @@ def mark_out_of_stock(request):
     responses={200: openapi.Response("Success message")}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def restock(request):
     """
     Manually restock items. Adds quantity, creates an audit log, 

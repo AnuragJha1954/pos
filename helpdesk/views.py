@@ -2,6 +2,7 @@ from django.shortcuts import render
 from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes,permission_classes
 from rest_framework.permissions import AllowAny
+from userauth.security import IsCompanyStaff
 from rest_framework.response import Response
 from drf_yasg.utils import swagger_auto_schema
 from .models import Ticket
@@ -47,7 +48,7 @@ from drf_yasg import openapi
 
 @api_view(['POST'])
 @parser_classes([MultiPartParser, FormParser])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_ticket(request, user_id, outlet_id):
     """
     API view to raise a new ticket.
@@ -140,7 +141,7 @@ def create_ticket(request, user_id, outlet_id):
     },
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def list_tickets(request, outlet_id):
     """
     API view to list all tickets for a specific outlet.

@@ -23,10 +23,11 @@ from firebase_admin import messaging
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.authtoken.models import Token
 from rest_framework.pagination import PageNumberPagination
+from userauth.security import IsCompanyStaff, OptionalTokenAuthentication
 
 from datetime import timedelta,datetime
 
@@ -125,7 +126,7 @@ from v1.models import (
     },
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def category_list(request, outlet_id):
     try:
         # Fetch the outlet to ensure it exists
@@ -211,7 +212,7 @@ def category_list(request, outlet_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def product_list(request, outlet_id):
     try:
         # Get the search query parameter
@@ -562,7 +563,7 @@ Place Order API
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def place_order(request, outlet_id):
     try:
         data = request.data
@@ -1659,7 +1660,7 @@ def place_order(request, outlet_id):
 
 
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def print_kot(request, order_number):
     
     # Fetch order using order number
@@ -1729,7 +1730,7 @@ def print_kot(request, order_number):
 
 
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def orders_past_three_hours(request, outlet_id):
     try:
         # Fetch all orders for outlet
@@ -1834,7 +1835,7 @@ def orders_past_three_hours(request, outlet_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def order_details(request, outlet_id):
     order_number = request.query_params.get('order_number')
 
@@ -1920,7 +1921,7 @@ def order_details(request, outlet_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def create_stock_request(request, outlet_id):
     try:
         # Ensure outlet exists
@@ -2053,7 +2054,7 @@ def create_stock_request(request, outlet_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def mark_items_stock_out(request, outlet_id):
     try:
         product_ids = request.data.get("product_ids", [])
@@ -2099,7 +2100,7 @@ def mark_items_stock_out(request, outlet_id):
 
 
 # @api_view(['POST']) 
-# @permission_classes([AllowAny])
+# @permission_classes([IsCompanyStaff])
 # def send_order_notification(request):
 #     registration_token = "fQVyajuyEYi_ZHPHEdR3se:APA91bEeDQbun4AVsH2Dm1axS2LwGpt2WFLql6NjBzrfCY8KnYRdmmJDQzHU3LpBiG_rsUX9fgV2OoxFBcmC9RHyAIiedz2GAvAKxGdDiiQWOpNUr2_8ggA"
     
@@ -2132,7 +2133,7 @@ def mark_items_stock_out(request, outlet_id):
 #         )
 
 @api_view(["POST"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def upload_billed_transaction(request, user_id):
     try:
         user = CustomUser.objects.get(id=user_id)
@@ -2237,7 +2238,7 @@ def upload_billed_transaction(request, user_id):
     },
 )
 @api_view(["POST"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_transaction_status(request, user_id):
     # 🔹 Fetch user
     try:
@@ -2306,7 +2307,7 @@ def get_transaction_status(request, user_id):
     },
 )
 @api_view(["POST"])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def cancel_transaction(request, user_id):
     # 🔹 Fetch user
     try:
@@ -2372,7 +2373,7 @@ def cancel_transaction(request, user_id):
     responses={200: TableSerializer(many=True)}
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_tables_by_outlet(request, outlet_id):
     outlet = get_object_or_404(Outlet, id=outlet_id)
 
@@ -2424,7 +2425,7 @@ def get_tables_by_outlet(request, outlet_id):
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_table_status(request, table_id):
 
     try:
@@ -2496,7 +2497,7 @@ def update_table_status(request, table_id):
     }
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_expense(request, outlet_id):
     try:
         outlet = get_object_or_404(Outlet, id=outlet_id)
@@ -2541,7 +2542,7 @@ def add_expense(request, outlet_id):
     }
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_expenses(request, outlet_id):
     try:
         outlet = get_object_or_404(Outlet, id=outlet_id)
@@ -2586,7 +2587,7 @@ def get_expenses(request, outlet_id):
     responses={200: openapi.Response(description="Items added + KOT created")}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def add_items_to_order(request, order_id):
     try:
         from v1.order_status import CLOSED_STATUSES, STATUS_CANCELLED, STATUS_REFUNDED, STATUS_REJECTED
@@ -2712,7 +2713,7 @@ def add_items_to_order(request, order_id):
     operation_description="Get table details with all KOTs",
 )
 @api_view(['GET'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def get_table_with_kot( request, outlet_id, table_id):
 
     try:
@@ -2902,7 +2903,7 @@ def get_table_with_kot( request, outlet_id, table_id):
     responses={200: openapi.Response(description="Item status updated")}
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def update_order_item_status(request, item_id):
     try:
         item = get_object_or_404(OrderItem, id=item_id)
@@ -2971,7 +2972,7 @@ def update_order_item_status(request, item_id):
     responses={200: openapi.Response(description="Bulk update success")}
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def bulk_update_order_items(request):
     try:
         items_data = request.data.get("items", [])
@@ -3042,7 +3043,7 @@ def bulk_update_order_items(request):
     responses={200: openapi.Response(description="Order settled")}
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def settle_order(request, order_id):
     try:
         order = get_object_or_404(Order.objects.select_related("outlet__company", "table_number"), id=order_id)
@@ -3331,7 +3332,7 @@ check_status_schema = openapi.Schema(
     request_body=check_status_schema
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def check_payment_status(request):
     try:
         ptrn = request.data.get("ptrn")
@@ -3386,6 +3387,7 @@ confirm_payment_schema = openapi.Schema(
     request_body=confirm_payment_schema
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def confirm_payment(request):
     try:
@@ -3471,7 +3473,7 @@ STATUS_TRANSITIONS = {
     )
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def change_order_status(request, order_id):
     from v1.order_status import (
         ALLOWED_ORDER_STATUSES,
@@ -3557,7 +3559,7 @@ def change_order_status(request, order_id):
 
 @swagger_auto_schema(method='delete')
 @api_view(['DELETE'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyStaff])
 def delete_draft_order(request, order_id):
     try:
         order = Order.objects.get(id=order_id)

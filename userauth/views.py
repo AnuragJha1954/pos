@@ -2,7 +2,13 @@ import logging
 import random
 
 from django.db import IntegrityError
-from userauth.security import get_user_company, get_company_active_plan_assignment
+from userauth.security import (
+    IsCompanyManager,
+    IsCompanyStaff,
+    OptionalTokenAuthentication,
+    get_user_company,
+    get_company_active_plan_assignment,
+)
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 
@@ -13,7 +19,7 @@ from drf_yasg import openapi
 
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.authtoken.models import Token
 
@@ -75,6 +81,7 @@ from v1.models import (
     }
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def create_user(request):
     serializer = CompanyUserSerializer(data=request.data)
@@ -173,6 +180,7 @@ def create_user(request):
     }
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def resend_otp(request, user_id):
     try:
@@ -247,6 +255,7 @@ def resend_otp(request, user_id):
     }
 )
 @api_view(['POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def verify_otp(request, user_id):
     serializer = OTPVerificationSerializer(data=request.data)
@@ -325,6 +334,7 @@ def verify_otp(request, user_id):
     },
 )
 @api_view(["POST"])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def user_login(request):
     try:
@@ -332,9 +342,18 @@ def user_login(request):
             serializer = CustomUserLoginSerializer(data=request.data)
             if serializer.is_valid():
                 user = serializer.validated_data["user"]
-                token, _ = Token.objects.get_or_create(user=user)
-
                 employee = Employee.objects.filter(user=user).first()
+                if not user.is_active or (employee is not None and not employee.is_active):
+                    return Response(
+                        {
+                            "error": True,
+                            "code": "EMPLOYEE_INACTIVE",
+                            "detail": "Your account is deactivated. Please contact your manager.",
+                        },
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+
+                token, _ = Token.objects.get_or_create(user=user)
                 if employee:
                     name = f"{employee.first_name} {employee.last_name}"
                     phone_number = employee.phone_number
@@ -525,10 +544,14 @@ User = get_user_model()
         )
     }
 )
-@api_view(['PATCH'])
-@api_view(['POST'])
-@permission_classes([AllowAny])
+@api_view(['PATCH', 'POST'])
+@permission_classes([IsCompanyStaff])
 def reset_password(request, user_id):
+    if not request.user.is_superuser and request.user.id != user_id:
+        return Response(
+            {"error": True, "message": "You can only change your own password."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
     try:
         user = User.objects.get(id=user_id)
     except User.DoesNotExist:
@@ -609,7 +632,7 @@ def reset_password(request, user_id):
     }
 )
 @api_view(['PATCH'])
-@permission_classes([AllowAny])
+@permission_classes([IsCompanyManager])
 def admin_change_password(request, user_id):
     try:
         user = User.objects.get(id=user_id)
@@ -652,6 +675,7 @@ import os
     )
 )
 @api_view(['GET', 'POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def forgot_password(request):
     if request.method == 'GET':
@@ -721,6 +745,7 @@ def forgot_password(request):
 
 
 @api_view(['GET', 'POST'])
+@authentication_classes([OptionalTokenAuthentication])
 @permission_classes([AllowAny])
 def reset_password_confirm(request):
     """
