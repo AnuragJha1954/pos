@@ -124,7 +124,7 @@ def transaction_status(request, outlet_id, transaction_id):
 
     txn = get_object_or_404(PineLabsTransaction, id=transaction_id, outlet=outlet)
 
-    if txn.status == "initiated" and txn.plutus_reference_id:
+    if txn.status in ("initiated", "timeout") and txn.plutus_reference_id:
         try:
             txn = check_pinelabs_transaction_status(txn)
         except PineLabsConfigError as exc:
@@ -138,7 +138,7 @@ def transaction_status(request, outlet_id, transaction_id):
 @swagger_auto_schema(
     method="post",
     operation_summary="Cancel Pine Labs transaction",
-    responses={200: "Transaction cancel response", 403: "Forbidden", 404: "Not Found"},
+    responses={200: "Transaction cancel response", 400: "Bad Request", 403: "Forbidden", 404: "Not Found"},
     tags=["PineLabs"],
 )
 @api_view(["POST"])
@@ -150,6 +150,11 @@ def cancel_transaction_view(request, outlet_id, transaction_id):
         return denied
 
     txn = get_object_or_404(PineLabsTransaction, id=transaction_id, outlet=outlet)
+    if txn.status not in ("initiated", "timeout"):
+        return Response(
+            {"error": True, "message": "This payment can no longer be cancelled."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     if not txn.plutus_reference_id:
         return Response(
             {"error": True, "message": "Transaction has no Plutus reference ID to cancel."},

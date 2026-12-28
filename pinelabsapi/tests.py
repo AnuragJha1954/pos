@@ -8,8 +8,8 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from pinelabsapi.models import PineLabsTransaction
-from pinelabsapi.services import finalize_pinelabs_transaction
+from pinelabsapi.models import PineLabsCredential, PineLabsTransaction
+from pinelabsapi.services import UPLOAD_TIMEOUT_MSG, UNREACHABLE_CHECK_MSG, finalize_pinelabs_transaction
 from v1.models import (
     Category,
     Company,
@@ -329,3 +329,295 @@ class PineLabsTests(TestCase):
         self.assertEqual(txn.status, "timeout")
         self.assertEqual(order.payment_status, "failed")
         self.assertEqual(order.status, "payment_pending")
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_timeout_then_status_endpoint_finds_approved_settles_once(self, mock_post):
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="TOSTATUS001",
+            total_price=Decimal("250.00"),
+            gst=Decimal("0.00"),
+            status="payment_pending",
+            payment_status="failed",
+        )
+        txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="TOSTATUS001",
+            plutus_reference_id="90101",
+            amount=Decimal("250.00"),
+            requested_mode="card",
+            status="timeout",
+            pending_payments=[{"amount": "250.00", "payment_mode": "card"}],
+        )
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {
+            "ResponseCode": 0,
+            "ResponseMessage": "APPROVED",
+        }
+        res = self.client.get(
+            f"/v1/pinelabs/api/transactions/{self.outlet.id}/{txn.id}/status/",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["status"], "success")
+        order.refresh_from_db()
+        self.assertEqual(order.status, "settled")
+        self.assertEqual(OrderPayment.objects.filter(order=order).count(), 1)
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_timeout_then_settle_order_finds_approved_no_second_upload(self, mock_post):
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="TOSETTLE001",
+            total_price=Decimal("300.00"),
+            gst=Decimal("0.00"),
+            status="payment_pending",
+            payment_status="failed",
+        )
+        PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="TOSETTLE001",
+            plutus_reference_id="90201",
+            amount=Decimal("300.00"),
+            requested_mode="card",
+            status="timeout",
+            pending_payments=[{"amount": "300.00", "payment_mode": "card"}],
+        )
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {
+            "ResponseCode": 0,
+            "ResponseMessage": "APPROVED",
+        }
+        res = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 300, "payment_mode": "card"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["status"], "settled")
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertIn("GetCloudBasedTxnStatus", mock_post.call_args.args[0])
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_timeout_then_unreachable_card_400_cash_works(self, mock_post):
+        import requests as req_lib
+
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="UNREACH001",
+            total_price=Decimal("200.00"),
+            gst=Decimal("0.00"),
+            status="payment_pending",
+            payment_status="failed",
+        )
+        PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="UNREACH001",
+            plutus_reference_id="90301",
+            amount=Decimal("200.00"),
+            requested_mode="card",
+            status="timeout",
+            pending_payments=[{"amount": "200.00", "payment_mode": "card"}],
+        )
+        mock_post.side_effect = req_lib.exceptions.ConnectionError("Connection refused")
+
+        res_card = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 200, "payment_mode": "card"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_card.status_code, 400)
+        self.assertEqual(res_card.json()["message"], UNREACHABLE_CHECK_MSG)
+
+        res_cash = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 200, "payment_mode": "cash"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_cash.status_code, 200)
+        self.assertEqual(res_cash.json()["data"]["status"], "settled")
+
+    @patch("pinelabsapi.services.start_pinelabs_polling_thread")
+    @patch("pinelabsapi.services.requests.post")
+    def test_second_settle_during_first_upload_only_one_upload_call(self, mock_post, _mock_thread):
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="DOUBLE001",
+            total_price=Decimal("150.00"),
+            gst=Decimal("0.00"),
+            status="completed",
+            payment_status="pending",
+        )
+        second_responses = []
+
+        def side_effect(url, **kwargs):
+            if not second_responses:
+                res2 = APIClient().post(
+                    f"/v1/counter/api/order/{order.id}/settle/",
+                    {"payments": [{"amount": 150, "payment_mode": "card"}]},
+                    format="json",
+                    HTTP_AUTHORIZATION=f"Token {self.token.key}",
+                )
+                second_responses.append(res2)
+
+            class Resp:
+                status_code = 200
+
+                def json(self):
+                    return {
+                        "ResponseCode": 0,
+                        "ResponseMessage": "INITIATED",
+                        "PlutusTransactionReferenceID": 90401,
+                    }
+
+            return Resp()
+
+        mock_post.side_effect = side_effect
+        res1 = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 150, "payment_mode": "card"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(len(second_responses), 1)
+        self.assertEqual(second_responses[0].status_code, 400)
+        self.assertEqual(mock_post.call_count, 1)
+
+    @patch("pinelabsapi.services.start_pinelabs_polling_thread")
+    @patch("pinelabsapi.services.requests.post")
+    def test_old_initiated_without_reference_does_not_block_retry(self, mock_post, _mock_thread):
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="STALE001",
+            total_price=Decimal("180.00"),
+            gst=Decimal("0.00"),
+            status="payment_pending",
+            payment_status="failed",
+        )
+        stale_txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="STALE001",
+            plutus_reference_id=None,
+            amount=Decimal("180.00"),
+            requested_mode="card",
+            status="initiated",
+        )
+        PineLabsTransaction.objects.filter(id=stale_txn.id).update(
+            updated_at=timezone.now() - timedelta(minutes=3)
+        )
+
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {
+            "ResponseCode": 0,
+            "ResponseMessage": "INITIATED",
+            "PlutusTransactionReferenceID": 90501,
+        }
+        res = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 180, "payment_mode": "card"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 200)
+        stale_txn.refresh_from_db()
+        self.assertEqual(stale_txn.status, "timeout")
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_upload_timeout_saved_as_timeout(self, mock_post):
+        import requests as req_lib
+
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="UPTIMEOUT001",
+            total_price=Decimal("120.00"),
+            gst=Decimal("0.00"),
+            status="completed",
+            payment_status="pending",
+        )
+        mock_post.side_effect = req_lib.exceptions.ReadTimeout("timed out")
+        res = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 120, "payment_mode": "card"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 502)
+        self.assertEqual(res.json()["message"], UPLOAD_TIMEOUT_MSG)
+        txn = PineLabsTransaction.objects.get(order=order)
+        self.assertEqual(txn.status, "timeout")
+        self.assertEqual(txn.response_message, UPLOAD_TIMEOUT_MSG)
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_cancel_paid_transaction_returns_400_no_pinelabs_call(self, mock_post):
+        txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            transaction_number="PAIDCAN001",
+            plutus_reference_id="90701",
+            amount=Decimal("99.00"),
+            requested_mode="card",
+            status="success",
+        )
+        res = self.client.post(
+            f"/v1/pinelabs/api/transactions/{self.outlet.id}/{txn.id}/cancel/",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["message"], "This payment can no longer be cancelled.")
+        mock_post.assert_not_called()
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_old_status_url_uses_right_account_for_second_outlet(self, mock_post):
+        outlet2 = Outlet.objects.create(
+            company=self.company,
+            gst_number="29ABCDE1234F1Z8",
+            outlet_name="Pine Outlet 2",
+            address="Mysore",
+        )
+        PineLabsCredential.objects.create(
+            outlet=self.outlet,
+            merchant_id="11111",
+            client_id="11112",
+            store_id="11113",
+            security_token="tok-1",
+            is_active=True,
+        )
+        PineLabsCredential.objects.create(
+            outlet=outlet2,
+            merchant_id="22221",
+            client_id="22222",
+            store_id="22223",
+            security_token="tok-2",
+            is_active=True,
+        )
+        PineLabsTransaction.objects.create(
+            outlet=outlet2,
+            transaction_number="OUT2TXN001",
+            plutus_reference_id="90801",
+            amount=Decimal("100.00"),
+            requested_mode="card",
+            status="initiated",
+        )
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {
+            "ResponseCode": 0,
+            "ResponseMessage": "APPROVED",
+        }
+        res = self.client.post(
+            f"/v1/counter/api/get-transaction-status/{self.owner.id}/",
+            {"transaction_id": "90801"},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 200)
+        sent_payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(sent_payload["MerchantID"], 22221)
+        self.assertEqual(sent_payload["StoreID"], 22223)
+        self.assertEqual(sent_payload["SecurityToken"], "tok-2")

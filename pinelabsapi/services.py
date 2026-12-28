@@ -3,6 +3,7 @@ import random
 import string
 import threading
 import time
+from datetime import timedelta
 from decimal import Decimal
 
 import requests
@@ -10,7 +11,9 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, transaction
+from django.db import IntegrityError, close_old_connections, transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from v1.models import Order, OrderPayment
 from .models import PineLabsCredential, PineLabsTransaction
@@ -28,6 +31,18 @@ class PineLabsConfigError(Exception):
 
 class PineLabsRequestError(Exception):
     pass
+
+
+class PineLabsTimeoutError(PineLabsRequestError):
+    pass
+
+
+class PineLabsAlreadyInProgressError(Exception):
+    pass
+
+
+UPLOAD_TIMEOUT_MSG = "No reply from Pine Labs. Check the machine before trying again."
+UNREACHABLE_CHECK_MSG = "Could not confirm the previous card/UPI payment. Check the machine before trying again."
 
 
 def generate_transaction_number():
@@ -125,9 +140,12 @@ def _post_pinelabs(endpoint_name, payload):
     try:
         resp = requests.post(url, json=payload, timeout=PINELABS_TIMEOUT_SECONDS)
         data = resp.json()
+    except requests.exceptions.Timeout as exc:
+        logger.warning("PineLabs request timed out for %s: %s", endpoint_name, exc)
+        raise PineLabsTimeoutError(UPLOAD_TIMEOUT_MSG) from exc
     except Exception as exc:
         logger.warning("PineLabs request failed for %s: %s", endpoint_name, exc)
-        raise PineLabsRequestError(str(exc)) from exc
+        raise PineLabsRequestError("Unable to reach Pine Labs. Please try again.") from exc
     return data, resp.status_code
 
 
@@ -172,6 +190,23 @@ def _broadcast_order_ws(outlet_id, message, order_data):
         logger.warning("WebSocket broadcast failed for outlet %s: %s", outlet_id, exc)
 
 
+def expire_stale_unreferenced_transactions(order):
+    """Mark initiated transactions with no plutus_reference_id older than 2 minutes as timeout."""
+    if not order:
+        return 0
+    cutoff = timezone.now() - timedelta(minutes=2)
+    return PineLabsTransaction.objects.filter(
+        order=order,
+        status="initiated",
+        updated_at__lt=cutoff,
+    ).filter(
+        Q(plutus_reference_id__isnull=True) | Q(plutus_reference_id="")
+    ).update(
+        status="timeout",
+        response_message=UPLOAD_TIMEOUT_MSG,
+    )
+
+
 def initiate_pinelabs_transaction(
     outlet,
     amount,
@@ -194,16 +229,23 @@ def initiate_pinelabs_transaction(
     txn_number = transaction_number or (order.order_number if order and not PineLabsTransaction.objects.filter(transaction_number=order.order_number).exists() else generate_transaction_number())
     user_id_str = user_id_override or get_company_owner_username(outlet.company)
 
-    txn = PineLabsTransaction.objects.create(
-        outlet=outlet,
-        order=order,
-        transaction_number=txn_number,
-        amount=amount_dec,
-        requested_mode=normalized_mode,
-        status="initiated",
-        pending_payments=pending_payments,
-        initiated_by=initiated_by,
-    )
+    if order:
+        expire_stale_unreferenced_transactions(order)
+
+    try:
+        with transaction.atomic():
+            txn = PineLabsTransaction.objects.create(
+                outlet=outlet,
+                order=order,
+                transaction_number=txn_number,
+                amount=amount_dec,
+                requested_mode=normalized_mode,
+                status="initiated",
+                pending_payments=pending_payments,
+                initiated_by=initiated_by,
+            )
+    except IntegrityError as exc:
+        raise PineLabsAlreadyInProgressError("A Pine Labs payment is already in progress for this order.") from exc
 
     payload = {
         "TransactionNumber": txn_number,
@@ -220,9 +262,14 @@ def initiate_pinelabs_transaction(
 
     try:
         data, _ = _post_pinelabs("UploadBilledTransaction", payload)
-    except PineLabsRequestError as exc:
+    except PineLabsTimeoutError:
+        txn.status = "timeout"
+        txn.response_message = UPLOAD_TIMEOUT_MSG
+        txn.save(update_fields=["status", "response_message", "updated_at"])
+        raise
+    except PineLabsRequestError:
         txn.status = "failed"
-        txn.response_message = str(exc)
+        txn.response_message = "Unable to reach Pine Labs. Please try again."
         txn.save(update_fields=["status", "response_message", "updated_at"])
         raise
 
@@ -329,11 +376,11 @@ def finalize_pinelabs_transaction(txn, status_data, resp_code="0", resp_msg="APP
 
 
 def fail_pinelabs_transaction(txn, final_status, resp_code, resp_msg, raw_data):
-    """Atomically transition an initiated transaction to failed/cancelled/timeout and update order."""
+    """Atomically transition an initiated or timeout transaction to failed/cancelled/timeout and update order."""
     with transaction.atomic():
         updated = PineLabsTransaction.objects.filter(
             id=txn.id,
-            status="initiated",
+            status__in=["initiated", "timeout"],
         ).update(
             status=final_status,
             response_code=str(resp_code) if resp_code is not None else None,

@@ -935,8 +935,11 @@ def place_order(request, outlet_id):
 
         if start_pinelabs_txn:
             from pinelabsapi.services import (
+                PineLabsAlreadyInProgressError,
                 PineLabsConfigError,
                 PineLabsRequestError,
+                PineLabsTimeoutError,
+                UPLOAD_TIMEOUT_MSG,
                 fail_pinelabs_transaction,
                 initiate_pinelabs_transaction,
                 start_pinelabs_polling_thread,
@@ -963,18 +966,33 @@ def place_order(request, outlet_id):
                         txn.raw_response,
                     )
                     order.refresh_from_db()
-            except (PineLabsConfigError, PineLabsRequestError) as exc:
+            except PineLabsTimeoutError:
                 order.payment_status = "failed"
                 order.status = "payment_pending"
                 order.save(update_fields=["payment_status", "status", "updated_at"])
                 _broadcast_order_ws(
                     outlet_id,
-                    f"PineLabs Payment Failed: {exc}",
+                    UPLOAD_TIMEOUT_MSG,
                     {
                         "order_id": order.id,
                         "status": order.status,
                         "payment_status": "failed",
-                        "pine_labs_msg": str(exc).upper(),
+                        "pine_labs_msg": UPLOAD_TIMEOUT_MSG,
+                    },
+                )
+            except (PineLabsConfigError, PineLabsRequestError, PineLabsAlreadyInProgressError) as exc:
+                err_msg = str(exc) if isinstance(exc, PineLabsConfigError) else "Unable to reach Pine Labs. Please try again."
+                order.payment_status = "failed"
+                order.status = "payment_pending"
+                order.save(update_fields=["payment_status", "status", "updated_at"])
+                _broadcast_order_ws(
+                    outlet_id,
+                    f"PineLabs Payment Failed: {err_msg}",
+                    {
+                        "order_id": order.id,
+                        "status": order.status,
+                        "payment_status": "failed",
+                        "pine_labs_msg": err_msg.upper(),
                     },
                 )
 
@@ -2111,130 +2129,6 @@ def mark_items_stock_out(request, outlet_id):
 #             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
 #         )
 
-import threading
-import time
-from channels.layers import get_channel_layer
-from asgiref.sync import async_to_sync
-
-def process_pine_labs_payment_thread(user_username, amount, order_number, order_id, outlet_id):
-    # 1. Initiate Transaction
-    init_payload = {
-        "TransactionNumber": order_number,
-        "SequenceNumber": 1,
-        "AllowedPaymentMode": "1",
-        "Amount": str(amount),
-        "UserID": user_username,
-        "MerchantID": 29610,
-        "ClientID": 1013457,
-        "StoreID": 1221258,
-        "SecurityToken": "a4c9741b-2889-47b8-be2f-ba42081a246e",
-        "AutoCancelDurationInMinutes": 5,
-    }
-    
-    init_url = "https://www.plutuscloudserviceuat.in:8201/API/CloudBasedIntegration/V1/UploadBilledTransaction"
-    try:
-        init_resp = requests.post(init_url, json=init_payload, timeout=30)
-        init_data = init_resp.json()
-    except Exception as e:
-        print("PineLabs Init Error:", e)
-        return
-        
-    plutus_txn_id = init_data.get("PlutusTransactionReferenceID")
-    if not plutus_txn_id:
-        print("No PlutusTransactionReferenceID returned:", init_data)
-        return
-
-    # 2. Poll for Status
-    status_url = "https://www.plutuscloudserviceuat.in:8201/API/CloudBasedIntegration/V1/GetCloudBasedTxnStatus"
-    status_payload = {
-        "UserID": user_username,
-        "MerchantID": 29610,
-        "ClientID": 1013457,
-        "StoreID": 1221258,
-        "SecurityToken": "a4c9741b-2889-47b8-be2f-ba42081a246e",
-        "PlutusTransactionReferenceID": plutus_txn_id,
-    }
-    
-    max_retries = 20
-    for _ in range(max_retries):
-        time.sleep(3)
-        try:
-            status_resp = requests.post(status_url, json=status_payload, timeout=30)
-            status_data = status_resp.json()
-            
-            resp_code = str(status_data.get("ResponseCode"))
-            resp_msg = str(status_data.get("ResponseMessage", "")).upper()
-            
-            # APPROVED -> 0, CANCELLED -> usually non-zero and msg
-            if resp_code == "0" or "APPROVED" in resp_msg:
-                # Success!
-                order = Order.objects.get(id=order_id)
-                order.payment_status = "success"
-                order.status = "settled"
-                order.mode = "pine_labs_card"
-                order.save()
-                
-                OrderPayment.objects.create(
-                    order=order,
-                    amount=amount,
-                    payment_mode="card",
-                    transaction_id=str(plutus_txn_id)
-                )
-                
-                # Free table if it's a dine-in
-                table = order.table_number
-                if table:
-                    table.status = "paid"
-                    table.current_order = None
-                    table.save()
-                
-                # Broadcast WS
-                channel_layer = get_channel_layer()
-                async_to_sync(channel_layer.group_send)(
-                    f'outlet_{outlet_id}_orders',
-                    {
-                        'type': 'new_order_notification',
-                        'message': 'PineLabs Payment Confirmed',
-                        'order_data': {
-                            'order_id': order.id,
-                            'status': 'settled',
-                            'payment_status': 'success',
-                            'pine_labs_msg': resp_msg
-                        }
-                    }
-                )
-                return
-                
-            elif "CANCELLED" in resp_msg or "FAILED" in resp_msg or "DECLINED" in resp_msg:
-                # Failed/Cancelled
-                order = Order.objects.get(id=order_id)
-                order.payment_status = "failed"
-                # Keep status as payment_pending or mark as failed depending on business logic
-                order.save()
-                
-                channel_layer = get_channel_layer()
-                async_to_sync(channel_layer.group_send)(
-                    f'outlet_{outlet_id}_orders',
-                    {
-                        'type': 'new_order_notification',
-                        'message': f'PineLabs Payment Failed: {resp_msg}',
-                        'order_data': {
-                            'order_id': order.id,
-                            'status': order.status,
-                            'payment_status': 'failed',
-                            'pine_labs_msg': resp_msg
-                        }
-                    }
-                )
-                return
-                
-        except Exception as e:
-            print("PineLabs Polling Error:", e)
-            continue
-    
-    print("PineLabs polling timed out for order", order_id)
-
-
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def upload_billed_transaction(request, user_id):
@@ -2246,10 +2140,21 @@ def upload_billed_transaction(request, user_id):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    amount = request.data.get("amount")
-    if not amount:
+    raw_amount = request.data.get("amount")
+    if raw_amount is None or raw_amount == "":
         return Response(
             {"error": True, "detail": "Amount is required."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    from decimal import Decimal, InvalidOperation
+    try:
+        amount_dec = Decimal(str(raw_amount))
+        if amount_dec <= 0:
+            raise ValueError("Amount must be positive")
+    except (InvalidOperation, ValueError):
+        return Response(
+            {"error": True, "detail": "Amount must be a positive number."},
             status=status.HTTP_400_BAD_REQUEST
         )
 
@@ -2261,18 +2166,27 @@ def upload_billed_transaction(request, user_id):
     )
 
     company = get_user_company(user)
-    outlet = Outlet.objects.filter(company=company).first() if company else None
-    if not outlet:
-        return Response(
-            {"error": True, "detail": "Outlet not found for user."},
-            status=status.HTTP_404_NOT_FOUND
-        )
+    outlet_id = request.data.get("outlet_id")
+    if outlet_id is not None and outlet_id != "":
+        outlet = Outlet.objects.filter(id=outlet_id, company=company).first() if company else None
+        if not outlet:
+            return Response(
+                {"error": True, "detail": "Outlet not found for user's company."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+    else:
+        outlet = Outlet.objects.filter(company=company).first() if company else None
+        if not outlet:
+            return Response(
+                {"error": True, "detail": "Outlet not found for user."},
+                status=status.HTTP_404_NOT_FOUND
+            )
 
     order_number = generate_order_number()
     try:
         txn = initiate_pinelabs_transaction(
             outlet=outlet,
-            amount=amount,
+            amount=amount_dec,
             payment_mode="card",
             transaction_number=order_number,
             initiated_by=user,
@@ -2335,6 +2249,7 @@ def get_transaction_status(request, user_id):
         return Response({"error": True, "detail": "transaction_id is required."}, status=status.HTTP_400_BAD_REQUEST)
 
     from userauth.security import get_user_company
+    from pinelabsapi.models import PineLabsTransaction
     from pinelabsapi.services import (
         PineLabsConfigError,
         PineLabsRequestError,
@@ -2342,7 +2257,15 @@ def get_transaction_status(request, user_id):
     )
 
     company = get_user_company(user)
-    outlet = Outlet.objects.filter(company=company).first() if company else None
+    txn_record = (
+        PineLabsTransaction.objects.select_related("outlet")
+        .filter(plutus_reference_id=str(transaction_id), outlet__company=company)
+        .order_by("-created_at", "-id")
+        .first()
+        if company
+        else None
+    )
+    outlet = txn_record.outlet if txn_record else (Outlet.objects.filter(company=company).first() if company else None)
     if not outlet:
         return Response({"error": True, "detail": "Outlet not found for user."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2400,6 +2323,7 @@ def cancel_transaction(request, user_id):
         )
 
     from userauth.security import get_user_company
+    from pinelabsapi.models import PineLabsTransaction
     from pinelabsapi.services import (
         PineLabsConfigError,
         PineLabsRequestError,
@@ -2407,7 +2331,15 @@ def cancel_transaction(request, user_id):
     )
 
     company = get_user_company(user)
-    outlet = Outlet.objects.filter(company=company).first() if company else None
+    txn_record = (
+        PineLabsTransaction.objects.select_related("outlet")
+        .filter(plutus_reference_id=str(transaction_id), outlet__company=company)
+        .order_by("-created_at", "-id")
+        .first()
+        if company
+        else None
+    )
+    outlet = txn_record.outlet if txn_record else (Outlet.objects.filter(company=company).first() if company else None)
     if not outlet:
         return Response({"error": True, "detail": "Outlet not found for user."}, status=status.HTTP_404_NOT_FOUND)
 
@@ -3099,52 +3031,6 @@ def settle_order(request, order_id):
                 "message": "Order not ready for settlement"
             }, status=400)
 
-        outlet = order.outlet
-        has_pine_labs = bool(outlet.company and outlet.company.has_pine_labs)
-
-        if has_pine_labs:
-            from pinelabsapi.models import PineLabsTransaction
-            from pinelabsapi.services import (
-                PineLabsConfigError,
-                PineLabsRequestError,
-                check_pinelabs_transaction_status,
-                fail_pinelabs_transaction,
-                initiate_pinelabs_transaction,
-                start_pinelabs_polling_thread,
-                _broadcast_order_ws,
-            )
-
-            existing_txn = (
-                PineLabsTransaction.objects.filter(order=order, status="initiated")
-                .order_by("-created_at", "-id")
-                .first()
-            )
-            if existing_txn and existing_txn.plutus_reference_id:
-                try:
-                    existing_txn = check_pinelabs_transaction_status(existing_txn)
-                except (PineLabsConfigError, PineLabsRequestError):
-                    pass
-
-                if existing_txn.status == "success":
-                    order.refresh_from_db()
-                    return Response({
-                        "error": False,
-                        "message": "Order settled successfully",
-                        "data": {
-                            "order_id": order.id,
-                            "order_number": order.order_number,
-                            "total_bill": float(order.total_price),
-                            "total_paid": float(order.total_price),
-                            "status": order.status,
-                            "payments": existing_txn.pending_payments or [],
-                        }
-                    })
-                if existing_txn.status == "initiated":
-                    return Response({
-                        "error": True,
-                        "message": "A Pine Labs payment is already in progress for this order."
-                    }, status=400)
-
         payments_data = request.data.get("payments", [])
 
         if not payments_data:
@@ -3152,6 +3038,9 @@ def settle_order(request, order_id):
                 "error": True,
                 "message": "At least one payment is required"
             }, status=400)
+
+        outlet = order.outlet
+        has_pine_labs = bool(outlet.company and outlet.company.has_pine_labs)
 
         from decimal import Decimal
         total_paid = Decimal("0.00")
@@ -3193,12 +3082,68 @@ def settle_order(request, order_id):
                 "message": f"Insufficient payment. Paid {float(total_paid)}, required {order.total_price}"
             }, status=400)
 
-        if has_pine_labs and pine_labs_amount > 0:
-            order.status = "payment_pending"
-            order.payment_status = "pending"
-            order.mode = payments_data[0]["payment_mode"]
-            order.save()
+        if has_pine_labs:
+            from pinelabsapi.models import PineLabsTransaction
+            from pinelabsapi.services import (
+                PineLabsAlreadyInProgressError,
+                PineLabsConfigError,
+                PineLabsRequestError,
+                PineLabsTimeoutError,
+                UNREACHABLE_CHECK_MSG,
+                UPLOAD_TIMEOUT_MSG,
+                check_pinelabs_transaction_status,
+                expire_stale_unreferenced_transactions,
+                fail_pinelabs_transaction,
+                initiate_pinelabs_transaction,
+                start_pinelabs_polling_thread,
+                _broadcast_order_ws,
+            )
 
+            expire_stale_unreferenced_transactions(order)
+
+            pending_txns = PineLabsTransaction.objects.filter(
+                order=order,
+                status__in=["initiated", "timeout"],
+            ).order_by("-created_at", "-id")
+
+            for prev_txn in pending_txns:
+                if prev_txn.plutus_reference_id:
+                    try:
+                        prev_txn = check_pinelabs_transaction_status(prev_txn)
+                    except (PineLabsConfigError, PineLabsRequestError):
+                        if pine_labs_amount > 0:
+                            return Response({
+                                "error": True,
+                                "message": UNREACHABLE_CHECK_MSG,
+                            }, status=400)
+                        continue
+
+                    if prev_txn.status == "success":
+                        order.refresh_from_db()
+                        return Response({
+                            "error": False,
+                            "message": "Order settled successfully",
+                            "data": {
+                                "order_id": order.id,
+                                "order_number": order.order_number,
+                                "total_bill": float(order.total_price),
+                                "total_paid": float(order.total_price),
+                                "status": order.status,
+                                "payments": prev_txn.pending_payments or [],
+                            }
+                        })
+                    if prev_txn.status == "initiated":
+                        return Response({
+                            "error": True,
+                            "message": "A Pine Labs payment is already in progress for this order."
+                        }, status=400)
+                elif prev_txn.status == "initiated" and pine_labs_amount > 0:
+                    return Response({
+                        "error": True,
+                        "message": "A Pine Labs payment is already in progress for this order."
+                    }, status=400)
+
+        if has_pine_labs and pine_labs_amount > 0:
             combined_mode = "|".join(machine_modes)
             try:
                 txn = initiate_pinelabs_transaction(
@@ -3209,46 +3154,28 @@ def settle_order(request, order_id):
                     pending_payments=validated_payments,
                     initiated_by=request.user if request.user.is_authenticated else None,
                 )
-                if txn.status == "initiated" and txn.plutus_reference_id:
-                    start_pinelabs_polling_thread(txn.id)
-                else:
-                    fail_pinelabs_transaction(
-                        txn,
-                        "failed",
-                        txn.response_code,
-                        txn.response_message or "INIT_FAILED",
-                        txn.raw_response,
-                    )
-                    order.refresh_from_db()
-                    return Response({
-                        "error": True,
-                        "message": txn.response_message or "PineLabs Transaction Failed.",
-                        "data": {
-                            "order_id": order.id,
-                            "order_number": order.order_number,
-                            "total_bill": float(order.total_price),
-                            "total_paid": float(total_paid),
-                            "status": order.status,
-                            "payment_status": order.payment_status,
-                        }
-                    }, status=400)
-            except (PineLabsConfigError, PineLabsRequestError) as exc:
+            except PineLabsAlreadyInProgressError:
+                return Response({
+                    "error": True,
+                    "message": "A Pine Labs payment is already in progress for this order."
+                }, status=400)
+            except PineLabsTimeoutError:
                 order.payment_status = "failed"
                 order.status = "payment_pending"
                 order.save(update_fields=["payment_status", "status", "updated_at"])
                 _broadcast_order_ws(
                     outlet.id,
-                    f"PineLabs Payment Failed: {exc}",
+                    UPLOAD_TIMEOUT_MSG,
                     {
                         "order_id": order.id,
                         "status": order.status,
                         "payment_status": "failed",
-                        "pine_labs_msg": str(exc).upper(),
+                        "pine_labs_msg": UPLOAD_TIMEOUT_MSG,
                     },
                 )
                 return Response({
                     "error": True,
-                    "message": str(exc),
+                    "message": UPLOAD_TIMEOUT_MSG,
                     "data": {
                         "order_id": order.id,
                         "order_number": order.order_number,
@@ -3258,6 +3185,61 @@ def settle_order(request, order_id):
                         "payment_status": order.payment_status,
                     }
                 }, status=502)
+            except (PineLabsConfigError, PineLabsRequestError) as exc:
+                err_msg = str(exc) if isinstance(exc, PineLabsConfigError) else "Unable to reach Pine Labs. Please try again."
+                order.payment_status = "failed"
+                order.status = "payment_pending"
+                order.save(update_fields=["payment_status", "status", "updated_at"])
+                _broadcast_order_ws(
+                    outlet.id,
+                    f"PineLabs Payment Failed: {err_msg}",
+                    {
+                        "order_id": order.id,
+                        "status": order.status,
+                        "payment_status": "failed",
+                        "pine_labs_msg": err_msg.upper(),
+                    },
+                )
+                return Response({
+                    "error": True,
+                    "message": err_msg,
+                    "data": {
+                        "order_id": order.id,
+                        "order_number": order.order_number,
+                        "total_bill": float(order.total_price),
+                        "total_paid": float(total_paid),
+                        "status": order.status,
+                        "payment_status": order.payment_status,
+                    }
+                }, status=502)
+
+            if txn.status == "initiated" and txn.plutus_reference_id:
+                order.status = "payment_pending"
+                order.payment_status = "pending"
+                order.mode = payments_data[0]["payment_mode"]
+                order.save()
+                start_pinelabs_polling_thread(txn.id)
+            else:
+                fail_pinelabs_transaction(
+                    txn,
+                    "failed",
+                    txn.response_code,
+                    txn.response_message or "INIT_FAILED",
+                    txn.raw_response,
+                )
+                order.refresh_from_db()
+                return Response({
+                    "error": True,
+                    "message": txn.response_message or "PineLabs Transaction Failed.",
+                    "data": {
+                        "order_id": order.id,
+                        "order_number": order.order_number,
+                        "total_bill": float(order.total_price),
+                        "total_paid": float(total_paid),
+                        "status": order.status,
+                        "payment_status": order.payment_status,
+                    }
+                }, status=400)
 
             return Response({
                 "error": False,

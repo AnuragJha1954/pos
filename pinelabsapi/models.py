@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 from v1.models import Order, Outlet
 
@@ -70,6 +71,15 @@ class PineLabsTransaction(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['order'],
+                condition=Q(status='initiated', order__isnull=False),
+                name='unique_active_pinelabs_txn_per_order',
+            )
+        ]
 
     def __str__(self):
         return f"{self.transaction_number} ({self.status}) - ₹{self.amount}"
