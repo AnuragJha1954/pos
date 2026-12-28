@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from v1.management.commands.reset_demo_data import Command
+from v1.management.commands.reset_demo_data import Command, DEMO_PASSWORD
 from v1.models import (
     Category,
     Company,
@@ -43,7 +43,7 @@ class DemoDataCommandTests(TestCase):
         self.cmd.seed_database(no_live_orders=False)
         self.assertEqual(Company.objects.count(), 1)
         self.assertEqual(Outlet.objects.count(), 1)
-        self.assertEqual(Employee.objects.count(), 10)
+        self.assertEqual(Employee.objects.count(), 8)
         self.assertEqual(Product.objects.count(), 130)
         self.assertEqual(Category.objects.count(), 13)
         self.assertEqual(Menu.objects.count(), 3)
@@ -60,7 +60,7 @@ class DemoDataCommandTests(TestCase):
         self.cmd.seed_database(no_live_orders=False)
         self.assertEqual(Company.objects.count(), 1)
         self.assertEqual(Outlet.objects.count(), 1)
-        self.assertEqual(Employee.objects.count(), 10)
+        self.assertEqual(Employee.objects.count(), 8)
         self.assertEqual(Product.objects.count(), 130)
         self.assertEqual(Category.objects.count(), 13)
         self.assertEqual(Table.objects.count(), 15)
@@ -78,20 +78,27 @@ class DemoDataCommandTests(TestCase):
         summary = self.cmd.seed_database(no_live_orders=False)
         logins_by_email = {email: (role, pw, active) for role, email, _, pw, active in summary["logins"]}
 
-        mgr_role, mgr_pw, _ = logins_by_email["owner@mantrademo.in"]
-        res_mgr = self.client.post(
-            "/v1/auth/login/",
-            {"username": "owner@mantrademo.in", "password": mgr_pw, "role": mgr_role},
-            format="json",
-        )
-        self.assertEqual(res_mgr.status_code, 200, res_mgr.content)
-        self.assertEqual(res_mgr.json()["plans"][0]["name"], "Ultra Free")
+        active_count = 0
+        for role, email, _, pw, is_active in summary["logins"]:
+            self.assertEqual(pw, DEMO_PASSWORD)
+            if is_active:
+                active_count += 1
+                res = self.client.post(
+                    "/v1/auth/login/",
+                    {"username": email, "password": DEMO_PASSWORD, "role": role},
+                    format="json",
+                )
+                self.assertEqual(res.status_code, 200, f"Login failed for {email}: {res.content}")
+                if email == "owner@mantrademo.in":
+                    self.assertEqual(res.json()["plans"][0]["name"], "Ultra Free")
 
-        deact_role, deact_pw, deact_active = logins_by_email["pos4@mantrademo.in"]
+        self.assertEqual(active_count, 7)
+
+        deact_role, deact_pw, deact_active = logins_by_email["waiter3@mantrademo.in"]
         self.assertFalse(deact_active)
         res_deact = self.client.post(
             "/v1/auth/login/",
-            {"username": "pos4@mantrademo.in", "password": deact_pw, "role": deact_role},
+            {"username": "waiter3@mantrademo.in", "password": deact_pw, "role": deact_role},
             format="json",
         )
         self.assertEqual(res_deact.status_code, 403)

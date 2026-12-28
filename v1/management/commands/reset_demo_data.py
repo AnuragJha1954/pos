@@ -1,6 +1,5 @@
 import os
 import random
-import secrets
 import sqlite3
 import string
 from datetime import date, time, timedelta
@@ -309,9 +308,7 @@ CATEGORY_PALETTE = [
 ]
 
 
-def _gen_password(length=12):
-    alphabet = string.ascii_letters + string.digits + "!@#$%"
-    return "".join(secrets.choice(alphabet) for _ in range(length))
+DEMO_PASSWORD = "demo@123"  # Only for local demo data
 
 
 def _make_png_bytes(bg_rgb, accent_rgb=(255, 247, 237), size=(256, 256)):
@@ -503,7 +500,7 @@ class Command(BaseCommand):
             company = Company.objects.create(
                 name="Mantra Demo Cafe",
                 number_of_outlets=1,
-                number_of_employees=10,
+                number_of_employees=8,
                 address="42, 100 Feet Road, Indiranagar, Bengaluru, Karnataka 560038",
                 gst_in="29DEMO0000A1Z5",
                 gst_enabled=True,
@@ -527,18 +524,16 @@ class Command(BaseCommand):
             logo_bytes = _make_png_bytes((234, 88, 12))
             outlet.logo.save("mantra_demo_logo.png", ContentFile(logo_bytes), save=True)
 
-            # 3. Employees (10): 1 manager, 2 store_admin, 4 pos_staff (1 deactivated), 3 waiter
+            # 3. Employees (8): 1 manager, 2 store_admin, 2 pos_staff, 3 waiter (waiter3 deactivated)
             staff_specs = [
                 ("Aarav", "Mehta", "owner@mantrademo.in", "9000000001", "manager", True, date(1988, 4, 14)),
                 ("Priya", "Nair", "admin1@mantrademo.in", "9000000002", "store_admin", True, date(1991, 8, 22)),
                 ("Vikram", "Desai", "admin2@mantrademo.in", "9000000003", "store_admin", True, date(1990, 11, 5)),
                 ("Rohan", "Sharma", "pos1@mantrademo.in", "9000000004", "pos_staff", True, date(1995, 1, 19)),
                 ("Sneha", "Patel", "pos2@mantrademo.in", "9000000005", "pos_staff", True, date(1996, 6, 30)),
-                ("Nikhil", "Verma", "pos3@mantrademo.in", "9000000006", "pos_staff", True, date(1994, 9, 12)),
-                ("Karan", "Gupta", "pos4@mantrademo.in", "9000000007", "pos_staff", False, date(1997, 3, 8)),
                 ("Kiran", "Rao", "waiter1@mantrademo.in", "9000000008", "waiter", True, date(1998, 5, 25)),
                 ("Ananya", "Iyer", "waiter2@mantrademo.in", "9000000009", "waiter", True, date(1999, 7, 17)),
-                ("Arjun", "Menon", "waiter3@mantrademo.in", "9000000010", "waiter", True, date(1998, 12, 3)),
+                ("Arjun", "Menon", "waiter3@mantrademo.in", "9000000010", "waiter", False, date(1998, 12, 3)),
             ]
             created_logins = []
             employees = []
@@ -546,7 +541,7 @@ class Command(BaseCommand):
 
             for idx, (fname, lname, email, phone, role_slug, is_active, dob) in enumerate(staff_specs, start=1):
                 username = f"{fname}_{lname}".lower()
-                pw = _gen_password()
+                pw = DEMO_PASSWORD
                 user = User.objects.create_user(
                     username=username,
                     email=email,
@@ -1381,7 +1376,7 @@ class Command(BaseCommand):
     def _run_self_checks(self, company, outlet, no_live_orders, now):
         assert Company.objects.count() == 1, "Expected exactly 1 company"
         assert Outlet.objects.count() == 1, "Expected exactly 1 outlet"
-        assert Employee.objects.count() == 10, f"Expected 10 employees, got {Employee.objects.count()}"
+        assert Employee.objects.count() == 8, f"Expected 8 employees, got {Employee.objects.count()}"
         assert Product.objects.count() == 130, f"Expected 130 products, got {Product.objects.count()}"
         assert Category.objects.count() == 13, f"Expected 13 categories, got {Category.objects.count()}"
         assert Menu.objects.count() == 3, f"Expected 3 menus, got {Menu.objects.count()}"
