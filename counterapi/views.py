@@ -3515,6 +3515,17 @@ def change_order_status(request, order_id):
             "message": f"Invalid status '{raw_status}'."
         }, status=400)
 
+    if order.status == 'settled' and new_status in ('cancelled', 'rejected'):
+        return Response(
+            {
+                "error": True,
+                "code": "ORDER_ALREADY_SETTLED",
+                "message": "This order is already settled and cannot be cancelled.",
+                "detail": "This order is already settled and cannot be cancelled.",
+            },
+            status=400,
+        )
+
     if order.status in CLOSED_STATUSES and new_status not in CLOSED_STATUSES:
         return Response({
             "error": True,

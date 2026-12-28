@@ -1985,9 +1985,24 @@ def approve_stock_requests(request, outlet_id,user_id):
                 }, status=status.HTTP_404_NOT_FOUND)
 
             # Approve all the stock requests
-            for stock_request in stock_requests:
-                stock_request.status = 'APPROVED'
-                stock_request.save()
+            with transaction.atomic():
+                for stock_request in stock_requests.select_related('product', 'product_variant__product'):
+                    stock_request.status = 'APPROVED'
+                    stock_request.save()
+                    if stock_request.product_variant_id and stock_request.product_variant:
+                        variant = stock_request.product_variant
+                        if variant.is_stock_out:
+                            variant.is_stock_out = False
+                            variant.save(update_fields=['is_stock_out'])
+                        if variant.product and variant.product.is_stock_out:
+                            variant.product.is_stock_out = False
+                            variant.product.save(update_fields=['is_stock_out'])
+                    elif stock_request.product_id and stock_request.product:
+                        product = stock_request.product
+                        if product.is_stock_out:
+                            product.is_stock_out = False
+                            product.save(update_fields=['is_stock_out'])
+                        ProductVariant.objects.filter(product=product, is_stock_out=True).update(is_stock_out=False)
 
             return Response({
                 "error": False,
@@ -1996,17 +2011,36 @@ def approve_stock_requests(request, outlet_id,user_id):
 
         # If a single stock request ID is provided
         elif isinstance(request.data, dict) and 'id' in request.data:
-            stock_request = StockRequest.objects.filter(id=request.data['id'], outlet_id=outlet_id, status='PENDING').first()
+            with transaction.atomic():
+                stock_request = (
+                    StockRequest.objects.select_related('product', 'product_variant__product')
+                    .filter(id=request.data['id'], outlet_id=outlet_id, status='PENDING')
+                    .first()
+                )
 
-            if not stock_request:
-                return Response({
-                    "error": True,
-                    "details": "Stock request not found or already processed."
-                }, status=status.HTTP_404_NOT_FOUND)
+                if not stock_request:
+                    return Response({
+                        "error": True,
+                        "details": "Stock request not found or already processed."
+                    }, status=status.HTTP_404_NOT_FOUND)
 
-            # Approve the stock request
-            stock_request.status = 'APPROVED'
-            stock_request.save()
+                # Approve the stock request and put product/variant back in stock
+                stock_request.status = 'APPROVED'
+                stock_request.save()
+                if stock_request.product_variant_id and stock_request.product_variant:
+                    variant = stock_request.product_variant
+                    if variant.is_stock_out:
+                        variant.is_stock_out = False
+                        variant.save(update_fields=['is_stock_out'])
+                    if variant.product and variant.product.is_stock_out:
+                        variant.product.is_stock_out = False
+                        variant.product.save(update_fields=['is_stock_out'])
+                elif stock_request.product_id and stock_request.product:
+                    product = stock_request.product
+                    if product.is_stock_out:
+                        product.is_stock_out = False
+                        product.save(update_fields=['is_stock_out'])
+                    ProductVariant.objects.filter(product=product, is_stock_out=True).update(is_stock_out=False)
 
             return Response({
                 "error": False,
@@ -2720,6 +2754,17 @@ def cancel_order(request, order_number):
         order = Order.objects.get(order_number=order_number)
     except Order.DoesNotExist:
         return Response({'detail': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    if order.status == 'settled':
+        return Response(
+            {
+                "error": True,
+                "code": "ORDER_ALREADY_SETTLED",
+                "message": "This order is already settled and cannot be cancelled.",
+                "detail": "This order is already settled and cannot be cancelled.",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     order.status = 'cancelled'
     order.save(update_fields=['status'])

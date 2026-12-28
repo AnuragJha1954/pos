@@ -25,6 +25,7 @@ from v1.models import (
     PlanAssignment,
     Product,
     ProductVariant,
+    StockRequest,
     Table,
 )
 
@@ -830,3 +831,149 @@ class Prompt8Tests(APITestCase):
         self.assertEqual(r_qr_empty.status_code, 201, r_qr_empty.content)
         qr_order = Order.objects.get(order_number=r_qr_empty.json()["order_number"])
         self.assertIsNone(qr_order.table_number)
+
+    def test_prompt9_stock_approval_and_settled_order_cannot_be_cancelled(self):
+        v1 = ProductVariant.objects.create(product=self.prod_excl, name="Half", price=Decimal("60.00"))
+        v2 = ProductVariant.objects.create(product=self.prod_excl, name="Full", price=Decimal("100.00"))
+
+        # 1. Single-id product stock request approval restores product + all variants
+        self.prod_excl.is_stock_out = True
+        self.prod_excl.save()
+        v1.is_stock_out = True
+        v1.save()
+        v2.is_stock_out = True
+        v2.save()
+        sr1 = StockRequest.objects.create(outlet=self.outlet, product=self.prod_excl, status="PENDING")
+
+        r_app1 = self.client.patch(
+            f"/v1/panel/api/stock-requests/{self.manager.id}/{self.outlet.id}/approve/",
+            {"id": sr1.id},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_app1.status_code, 200, r_app1.content)
+        self.prod_excl.refresh_from_db()
+        v1.refresh_from_db()
+        v2.refresh_from_db()
+        self.assertFalse(self.prod_excl.is_stock_out)
+        self.assertFalse(v1.is_stock_out)
+        self.assertFalse(v2.is_stock_out)
+
+        r_qr = self.client.post(
+            f"/v1/qr/api/place-order/{self.outlet.id}/",
+            {
+                "customer": {"name": "Restocked", "phone_number": "9600000001"},
+                "items": [{"product": self.prod_excl.id, "quantity": 1}],
+                "mode": "cash",
+            },
+            format="json",
+        )
+        self.assertEqual(r_qr.status_code, 201, r_qr.content)
+
+        # 2. List approval restores multiple products
+        self.prod_excl.is_stock_out = True
+        self.prod_excl.save()
+        self.prod_incl.is_stock_out = True
+        self.prod_incl.save()
+        sr_a = StockRequest.objects.create(outlet=self.outlet, product=self.prod_excl, status="PENDING")
+        sr_b = StockRequest.objects.create(outlet=self.outlet, product=self.prod_incl, status="PENDING")
+
+        r_list = self.client.patch(
+            f"/v1/panel/api/stock-requests/{self.manager.id}/{self.outlet.id}/approve/",
+            [{"id": sr_a.id}, {"id": sr_b.id}],
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_list.status_code, 200, r_list.content)
+        self.prod_excl.refresh_from_db()
+        self.prod_incl.refresh_from_db()
+        self.assertFalse(self.prod_excl.is_stock_out)
+        self.assertFalse(self.prod_incl.is_stock_out)
+
+        # 3. Variant approval restores that variant + parent product, leaving other variant untouched
+        self.prod_excl.is_stock_out = True
+        self.prod_excl.save()
+        v1.is_stock_out = True
+        v1.save()
+        v2.is_stock_out = True
+        v2.save()
+        sr_v = StockRequest.objects.create(outlet=self.outlet, product_variant=v1, status="PENDING")
+        r_v = self.client.patch(
+            f"/v1/panel/api/stock-requests/{self.manager.id}/{self.outlet.id}/approve/",
+            {"id": sr_v.id},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_v.status_code, 200, r_v.content)
+        self.prod_excl.refresh_from_db()
+        v1.refresh_from_db()
+        v2.refresh_from_db()
+        self.assertFalse(self.prod_excl.is_stock_out)
+        self.assertFalse(v1.is_stock_out)
+        self.assertTrue(v2.is_stock_out)
+
+        # 4. Settled order cannot be cancelled via cancel_order or change_order_status, but can be refunded
+        settled_ord = Order.objects.create(
+            outlet=self.outlet,
+            order_number="SET9001",
+            total_price=Decimal("100.00"),
+            gst=Decimal("0.00"),
+            status="settled",
+            payment_status="success",
+        )
+        r_c1 = self.client.post(
+            f"/v1/panel/api/cancel-order/{settled_ord.order_number}/",
+            {},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_c1.status_code, 400)
+        self.assertEqual(r_c1.json()["code"], "ORDER_ALREADY_SETTLED")
+
+        r_c2 = self.client.patch(
+            f"/v1/counter/api/orders/{settled_ord.id}/status/",
+            {"status": "cancelled"},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_c2.status_code, 400)
+        self.assertEqual(r_c2.json()["code"], "ORDER_ALREADY_SETTLED")
+
+        r_c3 = self.client.patch(
+            f"/v1/counter/api/orders/{settled_ord.id}/status/",
+            {"status": "rejected"},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_c3.status_code, 400)
+        self.assertEqual(r_c3.json()["code"], "ORDER_ALREADY_SETTLED")
+
+        settled_ord.refresh_from_db()
+        self.assertEqual(settled_ord.status, "settled")
+
+        # Refund still works
+        r_ref = self.client.post(
+            f"/v1/panel/api/refund-note/{settled_ord.order_number}/add/",
+            {"refund_title": "Partial", "refund_description": "Ok", "refund_amount": "20.00"},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_ref.status_code, 201)
+
+        # Open order can still be cancelled
+        open_ord = Order.objects.create(
+            outlet=self.outlet,
+            order_number="OPN9001",
+            total_price=Decimal("100.00"),
+            gst=Decimal("0.00"),
+            status="pending",
+        )
+        r_open_can = self.client.post(
+            f"/v1/panel/api/cancel-order/{open_ord.order_number}/",
+            {},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_open_can.status_code, 200)
+        open_ord.refresh_from_db()
+        self.assertEqual(open_ord.status, "cancelled")
