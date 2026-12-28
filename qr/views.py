@@ -418,6 +418,8 @@ def place_order(request, outlet_id):
         mode = data.get('mode', '')  # Extract mode early
         coupon = data.get('coupon', '')  # Extract mode early
         table_number = data.get('table_number')
+        if table_number == "":
+            table_number = None
         self_order = data.get('self_order', False)
         
         # If self_order is true, it is treated as a takeaway (no table) and immediately settled

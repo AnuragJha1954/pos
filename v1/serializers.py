@@ -1,3 +1,4 @@
+import copy
 from decimal import Decimal
 from rest_framework import serializers
 from .models import (
@@ -129,7 +130,7 @@ class ProductSerializer(serializers.ModelSerializer):
         ]
 
     def to_internal_value(self, data):
-        mutable = data.copy() if hasattr(data, "copy") else dict(data)
+        mutable = copy.copy(data)
         if "gst_percentage" not in mutable and "gst_percent" in mutable:
             mutable["gst_percentage"] = mutable["gst_percent"]
         if mutable.get("gst_percentage") == "":

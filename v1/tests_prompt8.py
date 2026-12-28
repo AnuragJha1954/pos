@@ -734,3 +734,99 @@ class Prompt8Tests(APITestCase):
         self.assertEqual(ord_can.status, "cancelled")
         self.assertEqual(self.table.status, "empty")
         self.assertIsNone(self.table.current_order)
+
+    def test_prompt8b_large_uploads_numeric_inputs_and_empty_qr_table(self):
+        from io import BytesIO
+        from PIL import Image
+
+        # Generate a real PNG > 3 MB
+        buf = BytesIO()
+        img = Image.effect_noise((1200, 1200), 100.0).convert("RGB")
+        img.save(buf, format="PNG", compress_level=0)
+        big_png = buf.getvalue()
+        self.assertGreater(len(big_png), 3 * 1024 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                r_out = self.client.post(
+                    f"/v1/panel/api/outlets/create/{self.company.id}/{self.manager.id}/",
+                    {
+                        "outlet_name": "Big Logo Outlet",
+                        "address": "Church Street",
+                        "gst_number": "29BIGLG0000A1Z1",
+                        "logo": SimpleUploadedFile("big_logo.png", big_png, content_type="image/png"),
+                    },
+                    format="multipart",
+                    HTTP_AUTHORIZATION=self.hdr,
+                )
+                self.assertEqual(r_out.status_code, 201, r_out.content)
+
+                r_emp = self.client.post(
+                    f"/v1/panel/api/create_employee/{self.manager.id}/",
+                    {
+                        "first_name": "Big",
+                        "last_name": "Photo",
+                        "email": "bigphoto@example.com",
+                        "phone_number": "9500000001",
+                        "role": "pos_staff",
+                        "date_of_birth": "",
+                        "profile_image": SimpleUploadedFile("big_emp.png", big_png, content_type="image/png"),
+                    },
+                    format="multipart",
+                    HTTP_AUTHORIZATION=self.hdr,
+                )
+                self.assertEqual(r_emp.status_code, 201, r_emp.content)
+
+                r_prod = self.client.post(
+                    f"/v1/panel/api/add_product/{self.manager.id}/",
+                    {
+                        "name": "Big Photo Dish",
+                        "price": "150",
+                        "outlet": self.outlet.id,
+                        "category": self.cat.id,
+                        "gst_percentage": "5",
+                        "image": SimpleUploadedFile("big_prod.png", big_png, content_type="image/png"),
+                    },
+                    format="multipart",
+                    HTTP_AUTHORIZATION=self.hdr,
+                )
+                self.assertEqual(r_prod.status_code, 201, r_prod.content)
+
+        # Numeric phone_number and numeric table_id
+        r_emp_num = self.client.post(
+            f"/v1/panel/api/create_employee/{self.manager.id}/",
+            {
+                "first_name": "Num",
+                "last_name": "Phone",
+                "email": "numphone@example.com",
+                "phone_number": 9500000002,
+                "role": "waiter",
+            },
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_emp_num.status_code, 201, r_emp_num.content)
+
+        r_tab_num = self.client.post(
+            "/v1/panel/api/tables/create/",
+            {"outlet_id": self.outlet.id, "table_id": 888, "table_number": 88, "location": "Terrace"},
+            format="json",
+            HTTP_AUTHORIZATION=self.hdr,
+        )
+        self.assertEqual(r_tab_num.status_code, 200, r_tab_num.content)
+        self.assertEqual(r_tab_num.json()["table_code"], "888")
+
+        # QR order with empty string table_number -> 201 and no table
+        r_qr_empty = self.client.post(
+            f"/v1/qr/api/place-order/{self.outlet.id}/",
+            {
+                "customer": {"name": "QR Empty Table", "phone_number": "9500000003"},
+                "items": [{"product": self.prod_excl.id, "quantity": 1}],
+                "mode": "cash",
+                "table_number": "",
+            },
+            format="json",
+        )
+        self.assertEqual(r_qr_empty.status_code, 201, r_qr_empty.content)
+        qr_order = Order.objects.get(order_number=r_qr_empty.json()["order_number"])
+        self.assertIsNone(qr_order.table_number)

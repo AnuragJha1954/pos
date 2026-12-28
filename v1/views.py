@@ -1,3 +1,4 @@
+import copy
 import random
 import re
 import secrets
@@ -154,7 +155,7 @@ def create_outlet(request, company_id,user_id):
     
     
     company = get_object_or_404(Company, id=company_id)
-    outlet_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+    outlet_data = copy.copy(request.data)
     outlet_data['company'] = company.id
     if 'is_active' not in outlet_data or outlet_data.get('is_active') in ('', None):
         outlet_data['is_active'] = True
@@ -542,8 +543,10 @@ def create_employee(request, user_id):
     except Employee.DoesNotExist:
         return Response({"error":True, "detail": "User is not an employee or manager"}, status=status.HTTP_403_FORBIDDEN)
 
-    email = (request.data.get('email') or '').strip()
-    phone = (request.data.get('phone_number') or '').strip()
+    raw_email = request.data.get('email')
+    raw_phone = request.data.get('phone_number')
+    email = '' if raw_email is None else str(raw_email).strip()
+    phone = '' if raw_phone is None else str(raw_phone).strip()
 
     if not phone:
         return Response({"error": True, "detail": "Phone number is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -556,7 +559,7 @@ def create_employee(request, user_id):
         return Response({"error": True, "detail": "This phone number is already registered."}, status=status.HTTP_400_BAD_REQUEST)
 
     # Serialize and validate request data
-    req_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+    req_data = copy.copy(request.data)
     req_data['email'] = email
     req_data['phone_number'] = phone
     serializer = EmployeeCreateSerializer(data=req_data)
@@ -4335,7 +4338,8 @@ def create_table(request):
     try:
         data = request.data
         table_number = data.get("table_number")
-        raw_table_id = (data.get("table_id") or "").strip()
+        raw_tid = data.get("table_id")
+        raw_table_id = "" if raw_tid is None else str(raw_tid).strip()
 
         if not raw_table_id or Table.objects.filter(table_id=raw_table_id).exists():
             alphabet = string.ascii_uppercase + string.digits
