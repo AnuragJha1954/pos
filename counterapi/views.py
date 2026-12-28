@@ -624,9 +624,10 @@ def place_order(request, outlet_id):
             table = Table.objects.get(id=table_id)
 
             # 🔥 USE EXISTING ORDER
+            from v1.order_status import CLOSED_STATUSES
             if (
                 table.current_order and
-                table.current_order.status != "settled"
+                table.current_order.status not in CLOSED_STATUSES
             ):
 
                 existing_order = table.current_order
@@ -913,9 +914,11 @@ def place_order(request, outlet_id):
         # -----------------------------------------
         start_pinelabs_txn = False
         if payment_required:
+            from v1.order_status import mark_paid
 
             order.mode = payment_mode
             order.upi_type = upi_type
+            order.needs_kitchen = bool(is_takeaway and outlet.company.has_kot)
 
             if payment_mode in ("card", "upi") and outlet.company.has_pine_labs:
                 order.payment_status = "pending"
@@ -923,8 +926,7 @@ def place_order(request, outlet_id):
                 start_pinelabs_txn = True
             else:
                 # Cash, coupon, or Pine Labs disabled
-                order.payment_status = "success"
-                order.status = "settled"
+                mark_paid(order)
 
         else:
 
@@ -2448,28 +2450,12 @@ def update_table_status(request, table_id):
     # -----------------------------------------
     # UPDATE TABLE STATUS
     # -----------------------------------------
-    table.status = new_status
-
-    # 🔥 IF TABLE BECOMES EMPTY
     if new_status == "empty":
-
-        # Complete current order
-        if table.current_order:
-
-            table.current_order.status = "settled"
-            table.current_order.payment_status = "success"
-
-            table.current_order.save()
-
-        # Delete temporary KOT history
-        KOT.objects.filter(
-            table=table
-        ).delete()
-
-        # Remove current order reference
-        table.current_order = None
-
-    table.save()
+        from v1.order_status import clear_table_atomic
+        table = clear_table_atomic(table)
+    else:
+        table.status = new_status
+        table.save()
 
     return Response({
         "error": False,
@@ -2603,7 +2589,16 @@ def get_expenses(request, outlet_id):
 @permission_classes([AllowAny])
 def add_items_to_order(request, order_id):
     try:
-        order = Order.objects.get(id=order_id)
+        from v1.order_status import CLOSED_STATUSES
+
+        order = Order.objects.select_related("table_number__current_order").get(id=order_id)
+        table = order.table_number
+
+        if table and table.current_order and table.current_order_id != order.id and table.current_order.status not in CLOSED_STATUSES:
+            return Response(
+                {"error": True, "message": "This table already has another open order."},
+                status=400,
+            )
 
         # 🔥 If already completed → reopen
         if order.status == "settled":
@@ -2611,7 +2606,6 @@ def add_items_to_order(request, order_id):
             order.save()
 
         items_data = request.data.get("items")
-        table = order.table_number
 
         kot_items = []
         total_price = order.total_price
@@ -2671,8 +2665,11 @@ def add_items_to_order(request, order_id):
         )
 
         # Update table status
-        table.status = "running_kot"
-        table.save()
+        if table:
+            if not table.current_order or table.current_order.status in CLOSED_STATUSES:
+                table.current_order = order
+            table.status = "running_kot"
+            table.save()
 
         return Response({
             "error": False,
@@ -2900,15 +2897,17 @@ def update_order_item_status(request, item_id):
         item.save()
 
         # 🔥 Sync order status
+        from v1.order_status import KITCHEN_STATUSES, STATUS_PROCESSING, STATUS_READY, mark_kitchen_done
         order = item.order
-        items = order.items.all()
+        if order.status in KITCHEN_STATUSES:
+            items = order.items.all()
 
-        if all(i.status == 'ready_to_serve' for i in items):
-            order.status = "confirmed"
-        elif any(i.status == 'processing' for i in items):
-            order.status = "processing"
+            if all(i.status == 'ready_to_serve' for i in items):
+                mark_kitchen_done(order, target_status=STATUS_READY)
+            elif any(i.status == 'processing' for i in items):
+                order.status = STATUS_PROCESSING
 
-        order.save()
+            order.save()
 
         return Response({
             "error": False,
@@ -2969,14 +2968,17 @@ def bulk_update_order_items(request):
             order_ids.add(order_item.order.id)
 
         # 🔥 Sync each order
+        from v1.order_status import KITCHEN_STATUSES, STATUS_PROCESSING, STATUS_READY, mark_kitchen_done
         for order_id in order_ids:
             order = Order.objects.get(id=order_id)
+            if order.status not in KITCHEN_STATUSES:
+                continue
             items = order.items.all()
 
             if all(i.status == 'ready_to_serve' for i in items):
-                order.status = "confirmed"
+                mark_kitchen_done(order, target_status=STATUS_READY)
             elif any(i.status == 'processing' for i in items):
-                order.status = "processing"
+                order.status = STATUS_PROCESSING
 
             order.save()
 
@@ -3025,7 +3027,7 @@ def settle_order(request, order_id):
     try:
         order = get_object_or_404(Order.objects.select_related("outlet__company", "table_number"), id=order_id)
 
-        if order.status not in ["completed", "payment_pending"]:
+        if order.status not in ["completed", "ready", "payment_pending"]:
             return Response({
                 "error": True,
                 "message": "Order not ready for settlement"
@@ -3255,6 +3257,7 @@ def settle_order(request, order_id):
             })
         else:
             # Normal settlement (has_pine_labs False, or cash/coupon only)
+            from v1.order_status import mark_paid
             for p in validated_payments:
                 OrderPayment.objects.create(
                     order=order,
@@ -3263,9 +3266,8 @@ def settle_order(request, order_id):
                     transaction_id=p.get("transaction_id"),
                 )
 
-            order.status = "settled"
-            order.payment_status = "success"
             order.mode = payments_data[0]["payment_mode"]
+            mark_paid(order)
             order.save()
 
         # Table handling
@@ -3367,16 +3369,46 @@ confirm_payment_schema = openapi.Schema(
 @permission_classes([AllowAny])
 def confirm_payment(request):
     try:
+        from v1.order_status import (
+            CLOSED_STATUSES,
+            STATUS_CANCELLED,
+            STATUS_COMPLETED,
+            STATUS_CONFIRMED,
+            STATUS_DRAFT,
+            STATUS_PAYMENT_PENDING,
+            STATUS_PENDING,
+            STATUS_PENDING_CONFIRMATION,
+            STATUS_READY,
+            STATUS_SETTLED,
+        )
+
         order_number = request.data.get("order_number")
-        status = request.data.get("status")
+        req_status = request.data.get("status")
 
         order = Order.objects.get(order_number=order_number)
 
-        if status == "SUCCESS":
-            order.status = "confirmed"
-            order.payment_status = "success"
+        if order.status in CLOSED_STATUSES:
+            return JsonResponse({
+                "error": False,
+                "message": "Order updated",
+                "order_status": order.status
+            })
+
+        if req_status == "SUCCESS":
+            if order.status in (
+                STATUS_DRAFT,
+                STATUS_PENDING_CONFIRMATION,
+                STATUS_PENDING,
+                STATUS_PAYMENT_PENDING,
+            ):
+                order.status = STATUS_CONFIRMED
+                order.payment_status = "success"
+            else:
+                order.payment_status = "success"
+                if order.status in (STATUS_COMPLETED, STATUS_READY) and order.table_number is None:
+                    order.status = STATUS_SETTLED
         else:
-            order.status = "cancelled"
+            order.status = STATUS_CANCELLED
             order.payment_status = "failed"
 
         order.save()
@@ -3421,6 +3453,13 @@ STATUS_TRANSITIONS = {
 @api_view(['PATCH'])
 @permission_classes([AllowAny])
 def change_order_status(request, order_id):
+    from v1.order_status import (
+        ALLOWED_ORDER_STATUSES,
+        CLOSED_STATUSES,
+        STATUS_COMPLETED,
+        STATUS_READY,
+        mark_kitchen_done,
+    )
 
     try:
 
@@ -3434,15 +3473,33 @@ def change_order_status(request, order_id):
             "error": "Order not found"
         }, status=404)
 
-    new_status = request.data.get('status')
+    raw_status = request.data.get('status')
 
-    if not new_status:
+    if not raw_status:
 
         return Response({
             "error": "Status is required"
         }, status=400)
 
-    order.status = new_status
+    new_status = str(raw_status).strip().lower()
+    if new_status not in ALLOWED_ORDER_STATUSES:
+        return Response({
+            "error": True,
+            "message": f"Invalid status '{raw_status}'."
+        }, status=400)
+
+    if order.status in CLOSED_STATUSES and new_status not in CLOSED_STATUSES:
+        return Response({
+            "error": True,
+            "code": "ORDER_NOT_ACTIVE",
+            "detail": "This order is no longer active. Please refresh the screen."
+        }, status=400)
+
+    if new_status in (STATUS_COMPLETED, STATUS_READY):
+        mark_kitchen_done(order, target_status=new_status)
+    else:
+        order.status = new_status
+
     order.save()
 
     # -----------------------------------------
@@ -3452,15 +3509,15 @@ def change_order_status(request, order_id):
 
         table = order.table_number
 
-        if new_status in ['pending', 'processing']:
+        if order.status in ['pending', 'processing']:
 
             table.status = 'running_kot'
 
-        elif new_status in ['ready', 'completed']:
+        elif order.status in ['ready', 'completed']:
 
             table.status = 'running'
 
-        elif new_status == 'settled':
+        elif order.status == 'settled':
 
             table.status = 'paid'
 

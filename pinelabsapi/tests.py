@@ -147,7 +147,7 @@ class PineLabsTests(TestCase):
             HTTP_AUTHORIZATION=f"Token {self.token.key}",
         )
         self.assertEqual(res_off.status_code, 200, res_off.content)
-        self.assertEqual(res_off.json()["data"]["status"], "settled")
+        self.assertEqual(res_off.json()["data"]["status"], "confirmed")
         self.assertEqual(res_off.json()["data"]["payment_status"], "success")
 
         # Switch ON -> payment_pending and initiates Pine Labs

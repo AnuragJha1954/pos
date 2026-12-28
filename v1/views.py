@@ -2597,12 +2597,12 @@ def add_refund_note(request, order_number):
     if serializer.is_valid():
         serializer.save(order=order)
 
-        # ✅ Change order status to 'REFUNDED'
-        order.status = 'REFUNDED'
+        # ✅ Change order status to 'refunded'
+        order.status = 'refunded'
         order.save(update_fields=['status'])
 
         return Response({
-            'detail': 'Refund note added successfully and order status updated to REFUNDED',
+            'detail': 'Refund note added successfully and order status updated to refunded',
             'data': serializer.data
         }, status=status.HTTP_201_CREATED)
     
@@ -2653,7 +2653,7 @@ def cancel_order(request, order_number):
     except Order.DoesNotExist:
         return Response({'detail': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    order.status = 'CANCELLED'
+    order.status = 'cancelled'
     order.save(update_fields=['status'])
 
     return Response({'error':False,'detail': f'Order {order_number} cancelled successfully'}, status=status.HTTP_200_OK)
@@ -3414,7 +3414,7 @@ def dashboard_data(request, company_id):
 
             recent_orders.append({
                 "order_number": order.order_number,
-                "status": order.status.upper(),
+                "status": order.status,
                 "total_amount": float(order.total_price),
                 "mode": order.mode,
                 "order_time": order.order_date.strftime("%H:%M"),
@@ -4314,11 +4314,16 @@ def update_table(request, table_id):
     try:
         table = Table.objects.get(id=table_id)
 
+        new_status = request.data.get("status", table.status)
         table.table_number = request.data.get("table_number", table.table_number)
         table.location = request.data.get("location", table.location)
-        table.status = request.data.get("status", table.status)
+        table.status = new_status
 
         table.save()
+
+        if new_status == "empty":
+            from v1.order_status import clear_table_atomic
+            clear_table_atomic(table)
 
         return Response({
             "error": False,
@@ -4561,8 +4566,12 @@ def update_table_status(request, table_id):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    table.status = new_status
-    table.save(update_fields=["status"])
+    if new_status == "empty":
+        from v1.order_status import clear_table_atomic
+        clear_table_atomic(table)
+    else:
+        table.status = new_status
+        table.save(update_fields=["status"])
 
     return Response({
         "error": False,

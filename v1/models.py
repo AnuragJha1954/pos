@@ -244,6 +244,7 @@ class Order(models.Model):
         ('draft', 'Draft'),
 
         # Order placed
+        ('confirmed', 'Confirmed'),
         ('pending', 'Pending'),              # Sent to KOT but not started
         ('processing', 'Processing'),        # Kitchen started
 
@@ -258,6 +259,7 @@ class Order(models.Model):
         # End states
         ('cancelled', 'Cancelled'),
         ('rejected', 'Rejected'),
+        ('refunded', 'Refunded'),
         ('pending_confirmation', 'Pending Confirmation'),
     ]
     
@@ -352,6 +354,12 @@ class Order(models.Model):
         blank=True,
         help_text="UPI provider like gpay, phonepe, paytm"
     )
+    needs_kitchen = models.BooleanField(default=False)
+
+    def save(self, *args, **kwargs):
+        if self.status:
+            self.status = str(self.status).lower()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"Order {self.order_number}"

@@ -5,6 +5,13 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from userauth.security import HasKOTAccess, get_active_plan_assignment, get_user_company
+from v1.order_status import (
+    KITCHEN_STATUSES,
+    STATUS_COMPLETED,
+    STATUS_PROCESSING,
+    STATUS_READY,
+    mark_kitchen_done,
+)
 
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
@@ -34,7 +41,7 @@ from .serializers import (
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Retrieve all pending and processing orders of a specific outlet for KOT.",
+    operation_description="Retrieve all pending, confirmed, and processing orders of a specific outlet for KOT.",
     responses={200: OrderSerializer(many=True)}
 )
 @api_view(['GET'])
@@ -42,7 +49,7 @@ from .serializers import (
 def get_orders_for_kot(request, outlet_id):
     orders = Order.objects.filter(
         outlet_id=outlet_id,
-        status__in=['pending', 'processing', 'PENDING', 'CONFIRMED', 'PROCESSING']
+        status__in=KITCHEN_STATUSES
     ).order_by('-order_date')
 
     serializer = OrderSerializer(orders, many=True)
@@ -56,6 +63,7 @@ def get_orders_for_kot(request, outlet_id):
     operation_description="Change the status of an order to 'processing'.",
     responses={
         200: OrderSerializer(),
+        400: 'Order is no longer active',
         404: 'Order not found'
     }
 )
@@ -66,8 +74,15 @@ def change_order_status_to_processing(request, order_id):
         # Fetch the order by ID
         order = Order.objects.get(id=order_id)
 
+        if order.status not in KITCHEN_STATUSES:
+            return Response({
+                'error': True,
+                'code': 'ORDER_NOT_ACTIVE',
+                'detail': 'This order is no longer active. Please refresh the screen.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         # Update the status to 'processing'
-        order.status = 'processing'
+        order.status = STATUS_PROCESSING
         order.save()
 
         # Serialize the updated order
@@ -95,6 +110,7 @@ def change_order_status_to_processing(request, order_id):
     operation_description="Change the status of an order to 'completed'.",
     responses={
         200: OrderSerializer(),
+        400: 'Order is no longer active',
         404: 'Order not found'
     }
 )
@@ -105,8 +121,15 @@ def change_order_status_to_completed(request, order_id):
         # Fetch the order by ID
         order = Order.objects.get(id=order_id)
 
-        # Update the status to 'completed'
-        order.status = 'completed'
+        if order.status not in KITCHEN_STATUSES and order.status != STATUS_READY:
+            return Response({
+                'error': True,
+                'code': 'ORDER_NOT_ACTIVE',
+                'detail': 'This order is no longer active. Please refresh the screen.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Mark kitchen work done (settles immediately if takeaway & paid)
+        mark_kitchen_done(order, target_status=STATUS_COMPLETED)
         order.save()
 
         # Serialize the updated order

@@ -16,6 +16,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from v1.models import Order, OrderPayment
+from v1.order_status import CLOSED_STATUSES, mark_paid
 from .models import PineLabsCredential, PineLabsTransaction
 
 logger = logging.getLogger(__name__)
@@ -314,7 +315,7 @@ def finalize_pinelabs_transaction(txn, status_data, resp_code="0", resp_msg="APP
 
         if txn.order_id:
             order = Order.objects.select_for_update().select_related("table_number").get(id=txn.order_id)
-            if order.status in ("settled", "cancelled", "rejected"):
+            if order.status in CLOSED_STATUSES or order.payment_status == "success":
                 refund_msg = "Approved after the order was already closed. Refund needed."
                 PineLabsTransaction.objects.filter(id=txn.id).update(response_message=refund_msg)
                 txn.refresh_from_db()
@@ -335,8 +336,6 @@ def finalize_pinelabs_transaction(txn, status_data, resp_code="0", resp_msg="APP
                 )
                 return txn, True
 
-            order.payment_status = "success"
-            order.status = "settled"
             order.pine_transaction_number = txn.transaction_number
             order.plutus_transaction_reference_id = txn.plutus_reference_id
             order.pine_response = status_data
@@ -352,6 +351,7 @@ def finalize_pinelabs_transaction(txn, status_data, resp_code="0", resp_msg="APP
                 real_mode = "upi" if "upi" in pine_mode_raw else "card"
             order.pine_payment_mode = real_mode
             order.mode = real_mode
+            mark_paid(order)
             order.save()
 
             if txn.pending_payments:
@@ -380,13 +380,14 @@ def finalize_pinelabs_transaction(txn, status_data, resp_code="0", resp_msg="APP
                 table.current_order = None
                 table.save()
 
+            real_order_status = order.status
             transaction.on_commit(
                 lambda: _broadcast_order_ws(
                     txn.outlet_id,
                     "PineLabs Payment Confirmed",
                     {
                         "order_id": order.id,
-                        "status": "settled",
+                        "status": real_order_status,
                         "payment_status": "success",
                         "pine_labs_msg": str(resp_msg).upper(),
                     },
@@ -428,7 +429,7 @@ def fail_pinelabs_transaction(txn, final_status, resp_code, resp_msg, raw_data):
                 )
                 .exists()
             )
-            if order.status not in ("settled", "cancelled", "rejected") and not has_newer_active:
+            if order.status not in CLOSED_STATUSES and order.payment_status != "success" and not has_newer_active:
                 order.payment_status = "failed"
                 order.status = "payment_pending"
                 order.pine_response = raw_data

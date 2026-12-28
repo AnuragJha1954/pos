@@ -419,9 +419,9 @@ def place_order(request, outlet_id):
         # If self_order is true, it is treated as a takeaway (no table) and immediately settled
         if self_order:
             table_number = None
-            initial_status = 'settled'
+            initial_status = 'pending'
         else:
-            initial_status = 'PENDING'
+            initial_status = 'pending'
         
         # Razorpay fields
         razorpay_order_id = data.get('razorpay_order_id')
@@ -469,9 +469,13 @@ def place_order(request, outlet_id):
             order_kwargs['table_number_id'] = table_number
             
         if self_order:
-            order_kwargs['payment_status'] = 'success'
-            
+            from v1.order_status import mark_paid
+            order_kwargs['needs_kitchen'] = bool(outlet.company.has_kot)
+
         order = Order.objects.create(**order_kwargs)
+        if self_order:
+            mark_paid(order)
+            order.save(update_fields=['status', 'payment_status', 'needs_kitchen'])
 
         customer.order = order
         customer.save()
