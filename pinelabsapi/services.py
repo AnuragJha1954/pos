@@ -313,7 +313,28 @@ def finalize_pinelabs_transaction(txn, status_data, resp_code="0", resp_msg="APP
         txn.refresh_from_db()
 
         if txn.order_id:
-            order = Order.objects.select_related("table_number").get(id=txn.order_id)
+            order = Order.objects.select_for_update().select_related("table_number").get(id=txn.order_id)
+            if order.status in ("settled", "cancelled", "rejected"):
+                refund_msg = "Approved after the order was already closed. Refund needed."
+                PineLabsTransaction.objects.filter(id=txn.id).update(response_message=refund_msg)
+                txn.refresh_from_db()
+                order_id_val = order.id
+                order_status_val = order.status
+                order_payment_status_val = order.payment_status
+                transaction.on_commit(
+                    lambda: _broadcast_order_ws(
+                        txn.outlet_id,
+                        "PineLabs Payment Approved After Order Closed - Refund Needed",
+                        {
+                            "order_id": order_id_val,
+                            "status": order_status_val,
+                            "payment_status": order_payment_status_val,
+                            "pine_labs_msg": str(resp_msg).upper(),
+                        },
+                    )
+                )
+                return txn, True
+
             order.payment_status = "success"
             order.status = "settled"
             order.pine_transaction_number = txn.transaction_number
@@ -394,24 +415,37 @@ def fail_pinelabs_transaction(txn, final_status, resp_code, resp_msg, raw_data):
         txn.refresh_from_db()
 
         if txn.order_id:
-            order = Order.objects.get(id=txn.order_id)
-            order.payment_status = "failed"
-            order.status = "payment_pending"
-            order.pine_response = raw_data
-            order.save(update_fields=["payment_status", "status", "pine_response", "updated_at"])
-
-            transaction.on_commit(
-                lambda: _broadcast_order_ws(
-                    txn.outlet_id,
-                    f"PineLabs Payment Failed: {resp_msg}",
-                    {
-                        "order_id": order.id,
-                        "status": order.status,
-                        "payment_status": "failed",
-                        "pine_labs_msg": str(resp_msg).upper(),
-                    },
+            order = Order.objects.select_for_update().get(id=txn.order_id)
+            has_newer_active = (
+                PineLabsTransaction.objects.filter(
+                    order_id=order.id,
+                    status__in=["initiated", "success"],
                 )
+                .exclude(id=txn.id)
+                .filter(
+                    Q(created_at__gt=txn.created_at)
+                    | Q(created_at=txn.created_at, id__gt=txn.id)
+                )
+                .exists()
             )
+            if order.status not in ("settled", "cancelled", "rejected") and not has_newer_active:
+                order.payment_status = "failed"
+                order.status = "payment_pending"
+                order.pine_response = raw_data
+                order.save(update_fields=["payment_status", "status", "pine_response", "updated_at"])
+
+                transaction.on_commit(
+                    lambda: _broadcast_order_ws(
+                        txn.outlet_id,
+                        f"PineLabs Payment Failed: {resp_msg}",
+                        {
+                            "order_id": order.id,
+                            "status": order.status,
+                            "payment_status": "failed",
+                            "pine_labs_msg": str(resp_msg).upper(),
+                        },
+                    )
+                )
 
     return txn, True
 

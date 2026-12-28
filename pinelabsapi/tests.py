@@ -621,3 +621,158 @@ class PineLabsTests(TestCase):
         self.assertEqual(sent_payload["MerchantID"], 22221)
         self.assertEqual(sent_payload["StoreID"], 22223)
         self.assertEqual(sent_payload["SecurityToken"], "tok-2")
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_timeout_then_cash_settle_then_late_decline_keeps_order_settled(self, mock_post):
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="LATEDECL001",
+            total_price=Decimal("500.00"),
+            gst=Decimal("0.00"),
+            status="payment_pending",
+            payment_status="failed",
+        )
+        txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="LATEDECL001",
+            plutus_reference_id="91001",
+            amount=Decimal("500.00"),
+            requested_mode="card",
+            status="timeout",
+        )
+        # Cash settles the order (status check returns still pending first)
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"ResponseCode": 1001, "ResponseMessage": "PENDING"}
+        res_cash = self.client.post(
+            f"/v1/counter/api/order/{order.id}/settle/",
+            {"payments": [{"amount": 500, "payment_mode": "cash"}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_cash.status_code, 200)
+
+        # Late decline arrives via status endpoint
+        mock_post.return_value.json.return_value = {"ResponseCode": 1, "ResponseMessage": "DECLINED"}
+        res_late = self.client.get(
+            f"/v1/pinelabs/api/transactions/{self.outlet.id}/{txn.id}/status/",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_late.status_code, 200)
+        self.assertEqual(res_late.json()["data"]["status"], "failed")
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, "settled")
+        self.assertEqual(order.payment_status, "success")
+        self.assertEqual(OrderPayment.objects.filter(order=order).count(), 1)
+        self.assertEqual(OrderPayment.objects.get(order=order).payment_mode, "cash")
+
+    @patch("pinelabsapi.services.time.sleep", return_value=None)
+    @patch("pinelabsapi.services.requests.post")
+    def test_background_thread_times_out_after_cash_settle_keeps_order_settled(self, mock_post, _mock_sleep):
+        from pinelabsapi.services import poll_pinelabs_transaction_worker
+
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="LATETO001",
+            total_price=Decimal("500.00"),
+            gst=Decimal("0.00"),
+            status="settled",
+            payment_status="success",
+        )
+        OrderPayment.objects.create(order=order, amount=Decimal("500.00"), payment_mode="cash")
+        txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="LATETO001",
+            plutus_reference_id="91002",
+            amount=Decimal("500.00"),
+            requested_mode="card",
+            status="initiated",
+        )
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"ResponseCode": 1001, "ResponseMessage": "WAITING"}
+
+        with override_settings(PINELABS_AUTO_CANCEL_MINUTES=0):
+            with patch("pinelabsapi.services.time.monotonic", side_effect=[0, 1, 999]):
+                poll_pinelabs_transaction_worker(txn.id)
+
+        txn.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(txn.status, "timeout")
+        self.assertEqual(order.status, "settled")
+        self.assertEqual(order.payment_status, "success")
+
+    @patch("pinelabsapi.services.requests.post")
+    def test_timeout_then_cash_settle_then_late_approval_saves_refund_message(self, mock_post):
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="LATEAPP001",
+            total_price=Decimal("500.00"),
+            gst=Decimal("0.00"),
+            status="settled",
+            payment_status="success",
+        )
+        OrderPayment.objects.create(order=order, amount=Decimal("500.00"), payment_mode="cash")
+        txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="LATEAPP001",
+            plutus_reference_id="91003",
+            amount=Decimal("500.00"),
+            requested_mode="card",
+            status="timeout",
+            pending_payments=[{"amount": "500.00", "payment_mode": "card"}],
+        )
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"ResponseCode": 0, "ResponseMessage": "APPROVED"}
+
+        res = self.client.get(
+            f"/v1/pinelabs/api/transactions/{self.outlet.id}/{txn.id}/status/",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res.status_code, 200)
+        txn.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(txn.status, "success")
+        self.assertEqual(txn.response_message, "Approved after the order was already closed. Refund needed.")
+        self.assertEqual(OrderPayment.objects.filter(order=order).count(), 1)
+        self.assertEqual(OrderPayment.objects.get(order=order).payment_mode, "cash")
+        self.assertEqual(order.status, "settled")
+
+    def test_old_timeout_fails_while_newer_is_initiated_keeps_order_pending(self):
+        from pinelabsapi.services import fail_pinelabs_transaction
+
+        order = Order.objects.create(
+            outlet=self.outlet,
+            order_number="NEWERINIT001",
+            total_price=Decimal("500.00"),
+            gst=Decimal("0.00"),
+            status="payment_pending",
+            payment_status="pending",
+        )
+        old_txn = PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="NEWERINIT001_1",
+            plutus_reference_id="91004",
+            amount=Decimal("500.00"),
+            requested_mode="card",
+            status="timeout",
+        )
+        PineLabsTransaction.objects.create(
+            outlet=self.outlet,
+            order=order,
+            transaction_number="NEWERINIT001_2",
+            plutus_reference_id="91005",
+            amount=Decimal("500.00"),
+            requested_mode="card",
+            status="initiated",
+        )
+        fail_pinelabs_transaction(old_txn, "failed", "1", "DECLINED", {"ResponseCode": 1})
+
+        old_txn.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(old_txn.status, "failed")
+        self.assertEqual(order.status, "payment_pending")
+        self.assertEqual(order.payment_status, "pending")
