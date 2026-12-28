@@ -3,14 +3,15 @@ from rest_framework.response import Response
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 from userauth.security import IsAuthenticatedAndPlanActive
-from v1.models import OutletAccess, Table, Menu, Order, OrderItem
+from v1.models import OutletAccess, Table, Menu, Order, OrderItem, Employee
 from qr.views import product_list as qr_product_list
 from counterapi.views import place_order as counter_place_order
 
 def check_outlet_access(user, outlet_id):
-    if not hasattr(user, 'employee'):
+    employee = Employee.objects.filter(user=user).first()
+    if not employee:
         return False
-    return OutletAccess.objects.filter(employee=user.employee, outlet_id=outlet_id).exists()
+    return OutletAccess.objects.filter(employee=employee, outlet_id=outlet_id).exists()
 
 # -----------------------------------------
 # GET TABLES

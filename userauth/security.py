@@ -1,33 +1,50 @@
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework import exceptions
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.permissions import BasePermission
-from rest_framework import exceptions
-from django.utils import timezone
-from v1.models import PlanAssignment, Employee
+
+from v1.models import Employee, PlanAssignment
+
+
+def get_user_company(user, employee=None):
+    """Return the user's company (user.company or their Employee row's company)."""
+    if not user or not getattr(user, 'is_authenticated', False):
+        return None
+    company = getattr(user, 'company', None)
+    if company is not None:
+        return company
+    if employee is None:
+        employee = Employee.objects.filter(user=user).select_related('company').first()
+    return employee.company if employee else None
+
+
+def get_company_active_plan_assignment(company):
+    """
+    Return the company's active PlanAssignment.
+    Matches any assignment belonging to any user of that company with
+    status='active' and valid_till >= timezone.localdate(), picking latest valid_till.
+    """
+    if not company:
+        return None
+    today = timezone.localdate()
+    return (
+        PlanAssignment.objects.filter(
+            Q(user__company=company) | Q(user__employee__company=company),
+            status='active',
+            valid_till__gte=today,
+        )
+        .select_related('plan')
+        .order_by('-valid_till', '-id')
+        .first()
+    )
 
 
 def get_active_plan_assignment(user, employee=None):
-    """Return active PlanAssignment for the user or their company owner."""
-    today = timezone.now().date()
-    plan_assignment = PlanAssignment.objects.filter(
-        user=user,
-        status='active',
-        valid_till__gte=today
-    ).select_related('plan').first()
+    """Return active PlanAssignment for the user's company."""
+    company = get_user_company(user, employee=employee)
+    return get_company_active_plan_assignment(company)
 
-    if plan_assignment:
-        return plan_assignment
-
-    if employee is None:
-        employee = Employee.objects.filter(user=user).select_related('company').first()
-
-    if employee and employee.company:
-        return PlanAssignment.objects.filter(
-            user__company=employee.company,
-            status='active',
-            valid_till__gte=today
-        ).select_related('plan').first()
-
-    return None
 
 class RawTokenAuthentication(TokenAuthentication):
     """
@@ -56,9 +73,10 @@ class RawTokenAuthentication(TokenAuthentication):
             # Invalid format
             return None
 
+
 class IsAuthenticatedAndPlanActive(BasePermission):
     """
-    Allows access only to authenticated users who have an active and valid PlanAssignment.
+    Allows access only to authenticated users whose company has an active and valid PlanAssignment.
     """
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
@@ -68,33 +86,30 @@ class IsAuthenticatedAndPlanActive(BasePermission):
         if request.user.is_superuser:
             return True
 
-        # Check for active plan assignment
-        today = timezone.now().date()
-        has_active_plan = PlanAssignment.objects.filter(
-            user=request.user,
-            status='active',
-            valid_till__gte=today
-        ).exists()
-
-        if not has_active_plan:
-            raise exceptions.PermissionDenied("Your subscription plan is expired or inactive. Please renew to continue using the API.")
+        active_plan = get_active_plan_assignment(request.user)
+        if not active_plan:
+            raise exceptions.PermissionDenied(
+                "Your subscription plan is expired or inactive. Please renew to continue using the API."
+            )
 
         return True
 
+
 class HasKOTAccess(BasePermission):
     """
-    Allows access only if the user's active plan has KOT feature enabled.
+    Allows access only if the user's company has KOT feature enabled.
     """
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
-            
+
         if request.user.is_superuser:
             return True
 
-        active_plan_assignment = get_active_plan_assignment(request.user)
-
-        if active_plan_assignment and active_plan_assignment.plan.has_kot:
+        company = get_user_company(request.user)
+        if company and company.has_kot:
             return True
 
-        raise exceptions.PermissionDenied("Your current plan does not include Kitchen Display (KOT) access. Please upgrade.")
+        raise exceptions.PermissionDenied(
+            "KOT is not enabled for this company. Please contact support."
+        )

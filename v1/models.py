@@ -15,6 +15,9 @@ class Company(models.Model):
     address = models.TextField( null=True, blank=True)
     gst_in = models.CharField(max_length=15, unique=True, null=True, blank=True)
     gst_enabled = models.BooleanField(default=True)
+    has_kot = models.BooleanField(default=True)
+    has_kot_bill = models.BooleanField(default=True)
+    has_pine_labs = models.BooleanField(default=False)
     
     # Add other company details fields here
 
@@ -69,9 +72,6 @@ class Plan(models.Model):
     plan_name = models.CharField(max_length=100)
     plan_price = models.DecimalField(max_digits=10, decimal_places=2)
     price_tenure = models.CharField(max_length=20, choices=PLAN_TENURE_CHOICES)
-
-    # 🔥 ADD-ON (KOT)
-    has_kot = models.BooleanField(default=False)
 
     permissions = models.JSONField(default=dict, blank=True)
 

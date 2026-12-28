@@ -1,6 +1,6 @@
 import random
 
-from django.shortcuts import render
+from userauth.security import get_user_company, get_company_active_plan_assignment
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 
@@ -380,26 +380,24 @@ def user_login(request):
                     for outlet in outlets
                 ]
 
-                from datetime import date
-                plan_assignments = PlanAssignment.objects.filter(
-                    user=user, status="active", valid_till__gte=date.today()
-                )
-                plans = [
-                    {
-                        "id": plan_assignment.plan.id,
-                        "name": plan_assignment.plan.plan_name,
-                        "price": str(plan_assignment.plan.plan_price),
-                        "price_tenure": plan_assignment.plan.price_tenure,
-                        "valid_till": plan_assignment.valid_till,
-                        "status": plan_assignment.status,
-                    }
-                    for plan_assignment in plan_assignments
-                ]
-                if not plans:
+                company = get_user_company(user, employee=employee)
+                active_plan_assignment = get_company_active_plan_assignment(company)
+                if not active_plan_assignment:
                     return Response(
                         {"error": True, "detail": "Your subscription plan is expired or inactive. Please renew to login."},
                         status=status.HTTP_403_FORBIDDEN,
                     )
+
+                plans = [
+                    {
+                        "id": active_plan_assignment.plan.id,
+                        "name": active_plan_assignment.plan.plan_name,
+                        "price": str(active_plan_assignment.plan.plan_price),
+                        "price_tenure": active_plan_assignment.plan.price_tenure,
+                        "valid_till": active_plan_assignment.valid_till,
+                        "status": active_plan_assignment.status,
+                    }
+                ]
                 
                 # Backwards compatibility for old format
                 user_details["plan"] = {
@@ -412,6 +410,22 @@ def user_login(request):
                 if company_details:
                     user_details["company"] = company_details
 
+                company_features = (
+                    {
+                        "gst_enabled": bool(company.gst_enabled),
+                        "has_kot": bool(company.has_kot),
+                        "has_kot_bill": bool(company.has_kot_bill),
+                        "has_pine_labs": bool(company.has_pine_labs),
+                    }
+                    if company
+                    else {
+                        "gst_enabled": False,
+                        "has_kot": False,
+                        "has_kot_bill": False,
+                        "has_pine_labs": False,
+                    }
+                )
+
                 return Response(
                     {
                         "error": False,
@@ -419,6 +433,7 @@ def user_login(request):
                         "token": token.key,
                         "user_details": user_details,
                         "company_details": company_details,
+                        "company_features": company_features,
                         "outlet_count": outlet_count,
                         "outlet_details": outlet_details,
                         "plans": plans,

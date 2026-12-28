@@ -53,6 +53,7 @@ urlpatterns = [
     path('api/menu_import/', include('menu_import.urls')),
     path('api/captain/', include('captainapi.urls')),
     path('v1/inventory/api/', include('inventory.urls')),
+    path('v1/pinelabs/api/', include('pinelabsapi.urls')),
     path('apidocs/', schema_view.with_ui('swagger',cache_timeout=0), name='schema-swagger-ui'),
 ]
 

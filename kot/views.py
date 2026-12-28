@@ -4,7 +4,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
-from userauth.security import HasKOTAccess, get_active_plan_assignment
+from userauth.security import HasKOTAccess, get_active_plan_assignment, get_user_company
 
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
@@ -176,14 +176,22 @@ def kot_login(request):
         except Employee.DoesNotExist:
             return Response({"error": True, "message": "User is not an employee"}, status=400)
 
-        # Enforce Plan checks manually (since AllowAny)
+        # Enforce Plan & company KOT checks manually (since AllowAny)
         plan_assignment = get_active_plan_assignment(user, employee=employee)
-
-        if not plan_assignment or not plan_assignment.plan.has_kot:
+        if not plan_assignment:
             if channel_layer:
                 async_to_sync(channel_layer.group_send)(
                     f'kot_login_{device_id}',
-                    {'type': 'kot_login_status', 'status': 'error', 'message': 'Active plan with KOT required'}
+                    {'type': 'kot_login_status', 'status': 'error', 'message': 'Active plan required'}
+                )
+            return Response({"error": True, "message": "Your subscription plan is expired or inactive."}, status=403)
+
+        company = get_user_company(user, employee=employee)
+        if not company or not company.has_kot:
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f'kot_login_{device_id}',
+                    {'type': 'kot_login_status', 'status': 'error', 'message': 'KOT is not enabled for this company'}
                 )
             return Response({"error": True, "message": "Your active plan does not support KOT"}, status=403)
 
@@ -319,12 +327,13 @@ def check_kot_status(request):
         
         # Determine plan
         plan_assignment = get_active_plan_assignment(user, employee=employee)
+        company = get_user_company(user, employee=employee)
 
         plan_data = None
         if plan_assignment:
             plan_data = {
                 "plan_name": plan_assignment.plan.plan_name,
-                "has_kot": plan_assignment.plan.has_kot,
+                "has_kot": bool(company.has_kot) if company else False,
                 "valid_till": plan_assignment.valid_till
             }
 

@@ -6,7 +6,7 @@ from rest_framework.decorators import api_view, permission_classes, parser_class
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
 from userauth.security import IsAuthenticatedAndPlanActive
-from v1.models import Outlet, OutletAccess, Category, Product, ProductVariant, Menu
+from v1.models import Outlet, OutletAccess, Category, Product, ProductVariant, Menu, Employee
 import google.generativeai as genai
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
@@ -51,8 +51,9 @@ def import_menu_from_image(request, outlet_id):
         user = request.user
         
         # Security Check: Ensure user has access to this outlet
-        if hasattr(user, 'employee'):
-            has_access = OutletAccess.objects.filter(employee=user.employee, outlet_id=outlet_id).exists()
+        employee = Employee.objects.filter(user=user).first()
+        if employee:
+            has_access = OutletAccess.objects.filter(employee=employee, outlet_id=outlet_id).exists()
             if not has_access:
                 return Response({'error': True, 'message': 'You do not have access to this outlet.'}, status=403)
         else:

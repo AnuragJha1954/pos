@@ -37,9 +37,21 @@ class CompanyAdmin(admin.ModelAdmin):
         'name',
         'number_of_outlets',
         'number_of_employees',
-        'gst_in'
+        'gst_in',
+        'gst_enabled',
+        'has_kot',
+        'has_kot_bill',
+        'has_pine_labs',
     )
-    search_fields=('name','gst_in')
+    search_fields = ('name', 'gst_in')
+    fieldsets = (
+        (None, {
+            'fields': ('name', 'number_of_outlets', 'number_of_employees', 'address', 'gst_in')
+        }),
+        ('Features', {
+            'fields': ('gst_enabled', 'has_kot', 'has_kot_bill', 'has_pine_labs')
+        }),
+    )
 
 
 # =========================
@@ -81,9 +93,8 @@ class PlanAdmin(admin.ModelAdmin):
         'plan_name',
         'plan_price',
         'price_tenure',
-        'has_kot'
     )
-    list_filter=('price_tenure','has_kot')
+    list_filter=('price_tenure',)
 
 
 @admin.register(PlanAssignment)

@@ -4209,55 +4209,10 @@ update_plan_schema = openapi.Schema(
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def update_user_plan(request):
-    try:
-        user = request.user
-        plan_id = request.data.get("plan_id")
-
-        # 🔥 Get Plan
-        try:
-            plan = Plan.objects.get(id=plan_id)
-        except Plan.DoesNotExist:
-            return JsonResponse({"error": True, "message": "Invalid plan"}, status=404)
-
-        # 🔥 Expire old plans
-        PlanAssignment.objects.filter(
-            user=user,
-            status='active'
-        ).update(status='expired')
-
-        # 🔥 Calculate validity
-        today = timezone.now().date()
-
-        if plan.price_tenure == "monthly":
-            valid_till = today + timedelta(days=30)
-        elif plan.price_tenure == "quarterly":
-            valid_till = today + timedelta(days=90)
-        else:
-            valid_till = today + timedelta(days=365)
-
-        # 🔥 Create new assignment
-        assignment = PlanAssignment.objects.create(
-            user=user,
-            plan=plan,
-            valid_till=valid_till,
-            status="active"
-        )
-
-        # 🔥 Expire token (force logout)
-        Token.objects.filter(user=user).delete()
-
-        return JsonResponse({
-            "error": False,
-            "message": "Plan updated successfully. Please login again.",
-            "data": {
-                "plan": plan.plan_name,
-                "valid_till": valid_till,
-                "has_kot": plan.has_kot
-            }
-        })
-
-    except Exception as e:
-        return JsonResponse({"error": True, "details": str(e)}, status=500)
+    return JsonResponse(
+        {"error": True, "message": "Plans can only be changed by the MantraPOS team."},
+        status=403
+    )
 
 
 

@@ -1,10 +1,27 @@
 import json
+from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+
+
+@database_sync_to_async
+def _outlet_has_active_plan(outlet_id):
+    from v1.models import Outlet
+    from userauth.security import get_company_active_plan_assignment
+
+    outlet = Outlet.objects.select_related('company').filter(id=outlet_id).first()
+    if not outlet or not outlet.company:
+        return False
+    return get_company_active_plan_assignment(outlet.company) is not None
+
 
 class OrderNotificationConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.outlet_id = self.scope['url_route']['kwargs']['outlet_id']
         self.room_group_name = f'outlet_{self.outlet_id}_orders'
+
+        if not await _outlet_has_active_plan(self.outlet_id):
+            await self.close(code=4403)
+            return
 
         # Join room group
         await self.channel_layer.group_add(
