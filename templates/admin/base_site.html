@@ -9,10 +9,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{% static 'mantra_admin/admin.css' %}?v=1">
+  <link rel="stylesheet" href="{% static 'mantra_admin/admin.css' %}?v=2">
+  <script src="{% static 'mantra_admin/admin.js' %}?v=2" defer></script>
 {% endblock %}
 
 {% block branding %}
+  <button type="button" class="m-menu-btn" id="m-menu-btn" aria-label="Menu" aria-controls="nav-sidebar" aria-expanded="false">&#9776;</button>
   <div id="site-name">
     <a href="{% url 'admin:index' %}" class="m-brand-link">
       <img src="{% static 'mantra_admin/logo-mark.png' %}" alt="MantraPOS" class="m-brand-logo">

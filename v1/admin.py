@@ -2,6 +2,12 @@ from django.contrib import admin
 from v1.admin_badges import render_status_badge
 from .models import *
 
+# Correct plural names in the admin. Set here so that no migration is needed.
+Company._meta.verbose_name_plural = 'Companies'
+Category._meta.verbose_name_plural = 'Categories'
+OutletAccess._meta.verbose_name_plural = 'Outlet access'
+EmployeeCredentials._meta.verbose_name_plural = 'Employee credentials'
+
 
 # =========================
 # INLINES

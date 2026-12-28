@@ -106,6 +106,7 @@ class AdminDesignTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertContains(res, "logo-on-light.png")
         self.assertContains(res, "Sign in to MantraPOS Admin")
+        self.assertNotContains(res, 'id="nav-sidebar"')
 
     def test_2_home_page_empty_and_with_data(self):
         self.client.force_login(self.superuser)
@@ -113,6 +114,10 @@ class AdminDesignTests(TestCase):
         self.assertEqual(res_empty.status_code, 200)
         self.assertContains(res_empty, "MantraPOS Admin")
         self.assertContains(res_empty, "No orders yet.")
+        self.assertContains(res_empty, 'id="nav-sidebar"')
+        self.assertContains(res_empty, "mantra_admin/admin.js")
+        self.assertContains(res_empty, "Companies")
+        self.assertContains(res_empty, "Categories")
 
         self._seed_sample_data()
         res_data = self.client.get("/admin/")
