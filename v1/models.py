@@ -1,4 +1,5 @@
 import random
+import secrets
 import string
 from django.db import models
 from django.contrib.auth import get_user_model
@@ -138,6 +139,25 @@ class Employee(models.Model):
     is_active = models.BooleanField(default=True)
     employee_code = models.CharField(max_length=8, unique=True, blank=True, null=True)
     permissions = models.JSONField(default=dict, blank=True, null=True)
+
+    @classmethod
+    def generate_unique_employee_code(cls):
+        alphabet = string.ascii_uppercase + string.digits
+        while True:
+            code = "EMP" + "".join(secrets.choice(alphabet) for _ in range(5))
+            if not cls.objects.filter(employee_code=code).exists():
+                return code
+
+    def save(self, *args, **kwargs):
+        if not self.employee_code:
+            self.employee_code = self.generate_unique_employee_code()
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                fields = list(update_fields)
+                if "employee_code" not in fields:
+                    fields.append("employee_code")
+                kwargs["update_fields"] = fields
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.first_name} {self.last_name} - {self.get_role_display()}"

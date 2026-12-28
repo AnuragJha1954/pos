@@ -1,3 +1,4 @@
+from decimal import Decimal
 from rest_framework import serializers
 from .models import (
     Outlet,
@@ -47,7 +48,7 @@ class EmployeeCreateSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=100)
     last_name = serializers.CharField(max_length=100)
     email = serializers.EmailField()
-    phone_number = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    phone_number = serializers.CharField(max_length=15, required=False, allow_blank=True, allow_null=True)
     profile_image = serializers.ImageField(required=False)
     address = serializers.CharField(required=False, allow_blank=True)
     date_of_birth = serializers.DateField(required=False, allow_null=True)
@@ -56,7 +57,12 @@ class EmployeeCreateSerializer(serializers.Serializer):
 
     def create_employee_user(self, validated_data, company):
         # Create a unique username from the first and last name
-        username = f"{validated_data['first_name']}_{validated_data['last_name']}".lower()
+        base_username = f"{validated_data['first_name']}_{validated_data['last_name']}".lower()
+        username = base_username
+        suffix = 2
+        while CustomUser.objects.filter(username=username).exists():
+            username = f"{base_username}_{suffix}"
+            suffix += 1
 
         # Generate a random password
         password = generate_random_password()
@@ -106,10 +112,30 @@ class ProductVariantSerializer(serializers.ModelSerializer):
 class ProductSerializer(serializers.ModelSerializer):
     category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.all())  # Add category field
     variants = ProductVariantSerializer(many=True, read_only=True)
+    gst_percentage = serializers.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=Decimal("0"),
+        max_value=Decimal("100"),
+    )
+
     class Meta:
         model = Product
-        fields = ['id', 'name', 'price', 'image', 'description', 'outlet', 'is_gst_inclusive','category','is_veg','variants']
-        
+        fields = [
+            'id', 'name', 'price', 'image', 'description', 'outlet',
+            'gst_percentage', 'is_gst_inclusive', 'category', 'is_veg', 'variants'
+        ]
+
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, "copy") else dict(data)
+        if "gst_percentage" not in mutable and "gst_percent" in mutable:
+            mutable["gst_percentage"] = mutable["gst_percent"]
+        if mutable.get("gst_percentage") == "":
+            mutable["gst_percentage"] = None
+        return super().to_internal_value(mutable)
+
     def create(self, validated_data):
         # Create and return a new Product instance
         return Product.objects.create(**validated_data)
@@ -169,7 +195,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = Product
-        fields = ['id', 'name', 'price', 'image', 'description', 'is_gst_inclusive', 'variants','category']
+        fields = ['id', 'name', 'price', 'image', 'description', 'gst_percentage', 'is_gst_inclusive', 'variants','category']
         
     def get_image_url(self, obj):
         request = self.context.get('request')

@@ -432,21 +432,48 @@ def place_order(request, outlet_id):
         razorpay_payment_id = data.get('razorpay_payment_id')
         razorpay_signature = data.get('razorpay_signature')
 
-        # Check for Customer
-        customer = Customer.objects.filter(
-            name=customer_data.get('name'),
-            phone_number=customer_data.get('phone_number')
-        ).first()
-        
-        if not customer:
-            customer = Customer.objects.create(
-                name=customer_data.get('name'),
-                phone_number=customer_data.get('phone_number')
-            )
-        
         # Check GST enabled status
         outlet = Outlet.objects.select_related('company').get(id=outlet_id)
         gst_enabled = outlet.company.gst_enabled
+
+        # Safety validations before saving anything
+        if not isinstance(items_data, list) or len(items_data) == 0:
+            return JsonResponse({"error": True, "details": "Cart cannot be empty."}, status=400)
+
+        if table_number is not None:
+            if not Table.objects.filter(id=table_number, outlet_id=outlet_id).exists():
+                return JsonResponse({"error": True, "details": "Selected table does not belong to this outlet."}, status=400)
+
+        validated_items = []
+        for item_data in items_data:
+            quantity = item_data.get('quantity')
+            if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+                return JsonResponse({"error": True, "details": "Item quantity must be a whole number greater than 0."}, status=400)
+
+            product_id = item_data.get('product')
+            variant_id = item_data.get('product_variant')
+
+            if product_id:
+                product = Product.objects.filter(id=product_id).first()
+                if not product or product.outlet_id != int(outlet_id):
+                    return JsonResponse({"error": True, "details": "Product does not belong to this outlet."}, status=400)
+                if product.is_stock_out:
+                    return JsonResponse({"error": True, "details": f"{product.name} is currently out of stock."}, status=400)
+                variant = None
+            elif variant_id:
+                variant = ProductVariant.objects.select_related('product').filter(id=variant_id).first()
+                if not variant or variant.product.outlet_id != int(outlet_id):
+                    return JsonResponse({"error": True, "details": "Product variant does not belong to this outlet."}, status=400)
+                product = variant.product
+                if product.is_stock_out or variant.is_stock_out:
+                    return JsonResponse({"error": True, "details": f"{product.name} ({variant.name}) is currently out of stock."}, status=400)
+            else:
+                return JsonResponse({
+                    "error": True,
+                    "details": "Either product or variant ID must be provided"
+                }, status=400)
+
+            validated_items.append((product_id, variant_id, product, variant, quantity))
 
         # Check if Razorpay is enabled for QR
         qr_customization = QRCustomization.objects.filter(outlet_id=outlet_id).first()
@@ -481,34 +508,22 @@ def place_order(request, outlet_id):
             mark_paid(order)
             order.save(update_fields=['status', 'payment_status', 'needs_kitchen'])
 
-        customer.order = order
-        customer.save()
+        from v1.order_helpers import attach_order_customer
+        customer = attach_order_customer(order, customer_data)
 
         total_price = Decimal('0.00')
         total_gst = Decimal('0.00')
         processed_items = []
 
-        for item_data in items_data:
-            product_id = item_data.get('product')
-            variant_id = item_data.get('product_variant')
-            quantity = item_data.get('quantity')
-
+        for product_id, variant_id, product, variant, quantity in validated_items:
             if product_id:
-                product = Product.objects.get(id=product_id)
                 price = product.price
-                gst = product.gst_percentage
-                is_gst_inclusive = product.is_gst_inclusive
-            elif variant_id:
-                variant = ProductVariant.objects.get(id=variant_id)
-                product = variant.product
-                price = variant.price
-                gst = product.gst_percentage
+                gst = product.gst_percentage or Decimal('0.00')
                 is_gst_inclusive = product.is_gst_inclusive
             else:
-                return JsonResponse({
-                    "error": True,
-                    "details": "Either product or variant ID must be provided"
-                }, status=400)
+                price = variant.price
+                gst = product.gst_percentage or Decimal('0.00')
+                is_gst_inclusive = product.is_gst_inclusive
 
             total_item_price = price * quantity
 

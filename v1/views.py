@@ -1,7 +1,11 @@
 import random
 import re
+import secrets
 import string
 import math
+from decimal import Decimal
+
+from django.db import transaction
 
 from datetime import datetime
 
@@ -150,14 +154,25 @@ def create_outlet(request, company_id,user_id):
     
     
     company = get_object_or_404(Company, id=company_id)
-    outlet_data = request.data
+    outlet_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
     outlet_data['company'] = company.id
+    if 'is_active' not in outlet_data or outlet_data.get('is_active') in ('', None):
+        outlet_data['is_active'] = True
     serializer = OutletSerializer(data=outlet_data)
-    
+
     if serializer.is_valid():
-        serializer.save()
-        return Response({"error":False, "detail":"Outlet Added Successfully", **serializer.data}, status=status.HTTP_201_CREATED)
-    return Response({"error":True,  **serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            outlet = serializer.save()
+            managers = Employee.objects.filter(company=company, role='manager')
+            for mgr in managers:
+                if not OutletAccess.objects.filter(employee=mgr, outlet=outlet).exists():
+                    OutletAccess.objects.create(
+                        employee=mgr,
+                        outlet=outlet,
+                        permissions={"all": True},
+                    )
+        return Response({"error": False, "detail": "Outlet Added Successfully", **serializer.data}, status=status.HTTP_201_CREATED)
+    return Response({"error": True, **serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
 
 
@@ -246,21 +261,27 @@ def grant_outlet_access(request, outlet_id, user_id,manager_id):
         return Response({"error":True, "detail": "User is not an employee or manager"}, status=status.HTTP_403_FORBIDDEN)
     
     
-    outlet = get_object_or_404(Outlet, id=outlet_id)
-    user = get_object_or_404(get_user_model(), id=user_id)
+    outlet = get_object_or_404(Outlet, id=outlet_id, company=employee_record.company)
+    target_employee = get_object_or_404(Employee, user_id=user_id, company=employee_record.company)
 
     permissions = request.data.get('permissions', {})
 
-    outlet_access, created = OutletAccess.objects.update_or_create(
-        user=user,
+    existing_access = OutletAccess.objects.filter(
+        employee=target_employee,
         outlet=outlet,
-        defaults={'permissions': permissions}
-    )
+    ).order_by('id').first()
 
-    if created:
-        return Response({"error":False, "detail": "Access granted successfully.", "permissions": permissions}, status=status.HTTP_201_CREATED)
-    else:
-        return Response({"error":False, "detail": "Access updated successfully.", "permissions": permissions}, status=status.HTTP_200_OK)
+    if existing_access:
+        existing_access.permissions = permissions
+        existing_access.save(update_fields=['permissions'])
+        return Response({"error": False, "detail": "Access updated successfully.", "permissions": permissions}, status=status.HTTP_200_OK)
+
+    OutletAccess.objects.create(
+        employee=target_employee,
+        outlet=outlet,
+        permissions=permissions,
+    )
+    return Response({"error": False, "detail": "Access granted successfully.", "permissions": permissions}, status=status.HTTP_201_CREATED)
     
     
     
@@ -521,32 +542,56 @@ def create_employee(request, user_id):
     except Employee.DoesNotExist:
         return Response({"error":True, "detail": "User is not an employee or manager"}, status=status.HTTP_403_FORBIDDEN)
 
+    email = (request.data.get('email') or '').strip()
+    phone = (request.data.get('phone_number') or '').strip()
+
+    if not phone:
+        return Response({"error": True, "detail": "Phone number is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+    UserModel = get_user_model()
+    if UserModel.objects.filter(email__iexact=email).exists() or Employee.objects.filter(email__iexact=email).exists():
+        return Response({"error": True, "detail": "This email is already registered."}, status=status.HTTP_400_BAD_REQUEST)
+
+    if UserModel.objects.filter(phone_number=phone).exists() or Employee.objects.filter(phone_number=phone).exists():
+        return Response({"error": True, "detail": "This phone number is already registered."}, status=status.HTTP_400_BAD_REQUEST)
+
     # Serialize and validate request data
-    serializer = EmployeeCreateSerializer(data=request.data)
+    req_data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+    req_data['email'] = email
+    req_data['phone_number'] = phone
+    serializer = EmployeeCreateSerializer(data=req_data)
     if serializer.is_valid():
         validated_data = serializer.validated_data
 
         # Get company from the requesting user
         company = requesting_user.company
 
-        # Create the user and employee entry
-        new_user = serializer.create_employee_user(validated_data, company=company)
+        with transaction.atomic():
+            # Create the user and employee entry
+            new_user = serializer.create_employee_user(validated_data, company=company)
 
-        # Add the new employee in Employee model
-        employee = Employee.objects.create(
-            company=company,
-            user=new_user,
-            first_name=validated_data['first_name'],
-            last_name=validated_data['last_name'],
-            email=validated_data['email'],
-            phone_number=validated_data.get('phone_number'),
-            profile_image=validated_data.get('profile_image'),
-            address=validated_data.get('address'),
-            date_of_birth=validated_data.get('date_of_birth'),
-            role=validated_data['role'],
-            is_active=True,
-            permissions=validated_data.get('permissions', {})
-        )
+            # Add the new employee in Employee model
+            employee = Employee.objects.create(
+                company=company,
+                user=new_user,
+                first_name=validated_data['first_name'],
+                last_name=validated_data['last_name'],
+                email=validated_data['email'],
+                phone_number=validated_data.get('phone_number'),
+                profile_image=validated_data.get('profile_image'),
+                address=validated_data.get('address'),
+                date_of_birth=validated_data.get('date_of_birth'),
+                role=validated_data['role'],
+                is_active=True,
+                permissions=validated_data.get('permissions', {})
+            )
+
+            company_outlets = list(Outlet.objects.filter(company=company))
+            if employee.role == 'manager':
+                for o in company_outlets:
+                    OutletAccess.objects.create(employee=employee, outlet=o, permissions={"all": True})
+            elif len(company_outlets) == 1:
+                OutletAccess.objects.create(employee=employee, outlet=company_outlets[0], permissions={"pos": True})
 
         return Response({
             "error": False,
@@ -555,7 +600,7 @@ def create_employee(request, user_id):
             "employee_code": employee.employee_code,
             "email": new_user.email
         }, status=status.HTTP_201_CREATED)
-    
+
     return Response({"error": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -764,6 +809,10 @@ def add_product_with_variants(request, user_id):
         "category": request.data.get("category"),
         "is_veg": request.data.get("is_veg"),
     }
+    if "gst_percentage" in request.data:
+        product_data["gst_percentage"] = request.data.get("gst_percentage")
+    elif "gst_percent" in request.data:
+        product_data["gst_percentage"] = request.data.get("gst_percent")
 
     # Attach image if present
     if 'image' in request.FILES:
@@ -2599,6 +2648,18 @@ def add_refund_note(request, order_number):
 
     serializer = RefundNoteSerializer(data=request.data)
     if serializer.is_valid():
+        refund_amount = serializer.validated_data.get('refund_amount') or Decimal('0.00')
+        if refund_amount <= Decimal('0.00'):
+            return Response(
+                {'error': True, 'detail': 'Refund amount must be greater than 0.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        existing_refunds = RefundNote.objects.filter(order=order).aggregate(total=Sum('refund_amount'))['total'] or Decimal('0.00')
+        if existing_refunds + refund_amount > order.total_price:
+            return Response(
+                {'error': True, 'detail': 'Total refund amount cannot exceed the order total.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         serializer.save(order=order)
 
         # ✅ Change order status to 'refunded'
@@ -2659,6 +2720,11 @@ def cancel_order(request, order_number):
 
     order.status = 'cancelled'
     order.save(update_fields=['status'])
+
+    table = Table.objects.filter(current_order=order).first()
+    if table is not None:
+        from v1.order_status import clear_table_atomic
+        clear_table_atomic(table)
 
     return Response({'error':False,'detail': f'Order {order_number} cancelled successfully'}, status=status.HTTP_200_OK)
 
@@ -2757,41 +2823,62 @@ def list_company_customers(request, company_id):
         all_outlets = all_outlets.filter(id=outlet_id)
     outlet_ids = all_outlets.values_list('id', flat=True)
 
-    # Get orders and customers
+    # Get orders and customers in a single query, grouped by phone (or name if phone blank)
     orders = Order.objects.filter(outlet_id__in=outlet_ids)
-    customers = Customer.objects.filter(order__in=orders).distinct()
-
-    # Apply phone search if present
+    cust_qs = Customer.objects.filter(order__in=orders).select_related('order__outlet').order_by('order__order_date', 'id')
     if search_query:
-        customers = customers.filter(phone_number__icontains=search_query)
+        cust_qs = cust_qs.filter(phone_number__icontains=search_query)
 
-    # Stats
-    total_customers = customers.count()
-    active_customers = customers.filter(
-        order__order_date__year=today.year,
-        order__order_date__month=today.month
-    ).distinct().count()
+    people = {}
+    for c in cust_qs:
+        phone = (c.phone_number or '').strip()
+        name = (c.name or '').strip()
+        if not phone and not name:
+            continue
+        key = f"p:{phone}" if phone else f"n:{name.lower()}"
+        ord_obj = c.order
+        entry = people.get(key)
+        if entry is None:
+            people[key] = {
+                "name": c.name or "",
+                "phone_number": c.phone_number or "",
+                "first_order_date": ord_obj.order_date,
+                "last_order_date": ord_obj.order_date,
+                "outlet": ord_obj.outlet,
+                "has_month_order": (
+                    ord_obj.order_date.year == today.year and ord_obj.order_date.month == today.month
+                ),
+            }
+        else:
+            if ord_obj.order_date < entry["first_order_date"]:
+                entry["first_order_date"] = ord_obj.order_date
+            if ord_obj.order_date >= entry["last_order_date"]:
+                entry["last_order_date"] = ord_obj.order_date
+                entry["name"] = c.name or entry["name"]
+                entry["outlet"] = ord_obj.outlet
+            if ord_obj.order_date.year == today.year and ord_obj.order_date.month == today.month:
+                entry["has_month_order"] = True
 
-    # New customers this month
-    first_orders = customers.annotate(first_order=Min('order__order_date'))
+    people_list = sorted(people.values(), key=lambda x: x["last_order_date"], reverse=True)
+    total_customers = len(people_list)
+    active_customers = sum(1 for p in people_list if p["has_month_order"])
     new_customers_this_month = sum(
-        1 for c in first_orders if c.first_order and c.first_order.year == today.year and c.first_order.month == today.month
+        1 for p in people_list
+        if p["first_order_date"].year == today.year and p["first_order_date"].month == today.month
     )
 
-    # Prepare customer data
-    customer_data = []
-    for customer in customers:
-        latest_order = orders.filter(customers=customer).order_by('-order_date').first()
-        if latest_order:
-            customer_data.append({
-                "name": customer.name,
-                "phone_number": customer.phone_number,
-                "last_order_date": latest_order.order_date,
-                "outlet": {
-                    "id": latest_order.outlet.id,
-                    "name": latest_order.outlet.outlet_name
-                }
-            })
+    customer_data = [
+        {
+            "name": p["name"],
+            "phone_number": p["phone_number"],
+            "last_order_date": p["last_order_date"],
+            "outlet": {
+                "id": p["outlet"].id,
+                "name": p["outlet"].outlet_name,
+            },
+        }
+        for p in people_list
+    ]
 
     # Paginate
     paginator = FlatPagination()
@@ -3911,55 +3998,60 @@ def orders_report_sample(request, outlet_id):
 @permission_classes([IsCompanyStaff])
 def customers_report_sample(request, outlet_id):
 
-    customers = Customer.objects.filter(
+    cust_qs = Customer.objects.filter(
         order__outlet_id=outlet_id
-    ).distinct()
-
-    total_customers = customers.count()
+    ).select_related('order').order_by('order__order_date', 'id')
 
     seven_days_ago = timezone.now() - timedelta(days=7)
     thirty_days_ago = timezone.now() - timedelta(days=30)
 
-    new_customers_7d = customers.filter(
-        order__order_date__gte=seven_days_ago
-    ).distinct().count()
+    people = {}
+    for c in cust_qs:
+        phone = (c.phone_number or '').strip()
+        name = (c.name or '').strip()
+        if not phone and not name:
+            continue
+        key = f"p:{phone}" if phone else f"n:{name.lower()}"
+        ord_obj = c.order
+        entry = people.get(key)
+        if entry is None:
+            people[key] = {
+                "name": c.name or "",
+                "phone": c.phone_number or "",
+                "orders_count": 1,
+                "total_spent": ord_obj.total_price or Decimal("0.00"),
+                "first_order_date": ord_obj.order_date,
+                "last_order_date": ord_obj.order_date,
+            }
+        else:
+            entry["orders_count"] += 1
+            entry["total_spent"] += ord_obj.total_price or Decimal("0.00")
+            if ord_obj.order_date < entry["first_order_date"]:
+                entry["first_order_date"] = ord_obj.order_date
+            if ord_obj.order_date >= entry["last_order_date"]:
+                entry["last_order_date"] = ord_obj.order_date
+                entry["name"] = c.name or entry["name"]
 
-    repeat_customers = customers.annotate(
-        order_count=Count('order')
-    ).filter(order_count__gt=1).count()
+    people_list = list(people.values())
+    total_customers = len(people_list)
+    new_customers_7d = sum(1 for p in people_list if p["first_order_date"] >= seven_days_ago)
+    repeat_customers = sum(1 for p in people_list if p["orders_count"] > 1)
+    repeat_customers_rate = ((repeat_customers / total_customers) * 100) if total_customers > 0 else 0
 
-    repeat_customers_rate = (
-        (repeat_customers / total_customers) * 100
-        if total_customers > 0 else 0
-    )
+    outlet_orders_qs = Order.objects.filter(outlet_id=outlet_id)
+    avg_orders_per_customer = (outlet_orders_qs.count() / total_customers) if total_customers > 0 else 0
+    cltv = outlet_orders_qs.aggregate(avg=Avg('total_price'))['avg'] or 0
+    active_customers_30d = sum(1 for p in people_list if p["last_order_date"] >= thirty_days_ago)
 
-    avg_orders_per_customer = (
-        Order.objects.filter(outlet_id=outlet_id).count() / total_customers
-        if total_customers > 0 else 0
-    )
-
-    cltv = (
-        Order.objects.filter(outlet_id=outlet_id)
-        .aggregate(avg=Avg('total_price'))['avg'] or 0
-    )
-
-    active_customers_30d = customers.filter(
-        order__order_date__gte=thirty_days_ago
-    ).distinct().count()
-
-    top_customers_qs = customers.annotate(
-        orders_count=Count('order'),
-        total_spent=Sum('order__total_price')
-    ).order_by('-total_spent')[:10]
-
+    top_customers_sorted = sorted(people_list, key=lambda x: x["total_spent"], reverse=True)[:10]
     top_customers = [
         {
-            "name": customer.name,
-            "phone": customer.phone_number,
-            "orders_count": customer.orders_count,
-            "total_spent": customer.total_spent or 0,
+            "name": p["name"],
+            "phone": p["phone"],
+            "orders_count": p["orders_count"],
+            "total_spent": p["total_spent"] or 0,
         }
-        for customer in top_customers_qs
+        for p in top_customers_sorted
     ]
 
     data = {
@@ -4242,11 +4334,21 @@ def update_user_plan(request):
 def create_table(request):
     try:
         data = request.data
+        table_number = data.get("table_number")
+        raw_table_id = (data.get("table_id") or "").strip()
+
+        if not raw_table_id or Table.objects.filter(table_id=raw_table_id).exists():
+            alphabet = string.ascii_uppercase + string.digits
+            while True:
+                candidate = f"T{table_number}-{''.join(secrets.choice(alphabet) for _ in range(4))}"
+                if not Table.objects.filter(table_id=candidate).exists():
+                    raw_table_id = candidate
+                    break
 
         table = Table.objects.create(
             outlet_id=data.get("outlet_id"),
-            table_number=data.get("table_number"),
-            table_id=data.get("table_id"),
+            table_number=table_number,
+            table_id=raw_table_id,
             location=data.get("location"),
             status=data.get("status", "empty")
         )
@@ -4254,7 +4356,8 @@ def create_table(request):
         return Response({
             "error": False,
             "message": "Table created successfully",
-            "table_id": table.id
+            "table_id": table.id,
+            "table_code": table.table_id,
         })
 
     except Exception as e:

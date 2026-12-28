@@ -584,14 +584,6 @@ def place_order(request, outlet_id):
         outlet = Outlet.objects.select_related('company').get(id=outlet_id)
         gst_enabled = outlet.company.gst_enabled
 
-        # -----------------------------------------
-        # CUSTOMER
-        # -----------------------------------------
-        customer, _ = Customer.objects.get_or_create(
-            name=customer_data.get("name"),
-            phone_number=customer_data.get("phone_number")
-        )
-
         is_takeaway = not bool(table_id)
 
         # -----------------------------------------
@@ -634,6 +626,20 @@ def place_order(request, outlet_id):
                 existing_order = table.current_order
 
                 order = existing_order
+
+                from pinelabsapi.models import PineLabsTransaction
+                if PineLabsTransaction.objects.filter(order=order, status="initiated").exists():
+                    return JsonResponse(
+                        {
+                            "error": True,
+                            "code": "PAYMENT_IN_PROGRESS",
+                            "message": "Payment is in progress on the card machine. Please wait or cancel it first.",
+                        },
+                        status=400,
+                    )
+
+                from v1.order_helpers import attach_order_customer
+                customer = attach_order_customer(order, customer_data)
 
                 # ==========================================
                 # 🔥 DRAFT TO PENDING FLOW
@@ -730,11 +736,12 @@ def place_order(request, outlet_id):
                         }
                     })
 
-                # 🔥 REOPEN COMPLETED ORDER
+                # 🔥 REOPEN COMPLETED / PAYMENT_PENDING ORDER
                 elif order.status in [
                     'completed',
-                    'ready'
-                ]:
+                    'ready',
+                    'payment_pending'
+                ] and not is_draft:
 
                     order.status =  (
                         'pending_confirmation'
@@ -765,6 +772,9 @@ def place_order(request, outlet_id):
                 order.table_number = table
                 order.save()
 
+                from v1.order_helpers import attach_order_customer
+                customer = attach_order_customer(order, customer_data)
+
         # ==========================================
         # 🔥 TAKEAWAY FLOW
         # ==========================================
@@ -779,8 +789,8 @@ def place_order(request, outlet_id):
                 payment_status="pending"
             )
 
-        customer.order = order
-        customer.save()
+            from v1.order_helpers import attach_order_customer
+            customer = attach_order_customer(order, customer_data)
 
         # -----------------------------------------
         # ITEM PROCESSING
@@ -832,31 +842,10 @@ def place_order(request, outlet_id):
                     product.is_gst_inclusive
                 )
 
-            total_item_price = price * quantity
-
-            if gst_enabled:
-                if is_gst_inclusive:
-                    rate_excl = price / (
-                        1 + gst / Decimal("100")
-                    )
-                    gst_amount = (
-                        total_item_price -
-                        (rate_excl * quantity)
-                    )
-                else:
-                    gst_amount = (
-                        gst / Decimal("100")
-                    ) * total_item_price
-
-                final_price = (
-                    total_item_price
-                    if is_gst_inclusive
-                    else total_item_price + gst_amount
-                )
-            else:
-                # GST is disabled, ignore inclusive flags and set GST to 0
-                gst_amount = Decimal("0.00")
-                final_price = total_item_price
+            from v1.order_helpers import calculate_item_totals
+            gst_amount, final_price = calculate_item_totals(
+                price, quantity, gst, is_gst_inclusive, gst_enabled
+            )
 
             item_status = (
                 "draft"
@@ -2621,12 +2610,25 @@ def add_items_to_order(request, order_id):
                 status=400,
             )
 
-        # 🔥 If already completed → reopen
-        if order.status == "settled":
+        from pinelabsapi.models import PineLabsTransaction
+        if PineLabsTransaction.objects.filter(order=order, status="initiated").exists():
+            return Response(
+                {
+                    "error": True,
+                    "code": "PAYMENT_IN_PROGRESS",
+                    "message": "Payment is in progress on the card machine. Please wait or cancel it first.",
+                },
+                status=400,
+            )
+
+        # 🔥 If already completed/ready/payment_pending/settled → reopen
+        if order.status in ("settled", "completed", "ready", "payment_pending"):
             order.status = "processing"
             order.save()
 
         items_data = request.data.get("items")
+        gst_enabled = order.outlet.company.gst_enabled
+        from v1.order_helpers import calculate_item_totals
 
         kot_items = []
         total_price = order.total_price
@@ -2639,17 +2641,20 @@ def add_items_to_order(request, order_id):
             if item.get("product"):
                 product = Product.objects.get(id=item["product"])
                 price = product.price
-                gst = product.gst_percentage or 0
+                gst = product.gst_percentage or Decimal("0.00")
+                is_gst_inclusive = product.is_gst_inclusive
             else:
                 variant = ProductVariant.objects.get(id=item["product_variant"])
                 product = variant.product
                 price = variant.price
-                gst = product.gst_percentage or 0
+                gst = product.gst_percentage or Decimal("0.00")
+                is_gst_inclusive = product.is_gst_inclusive
 
             quantity = item["quantity"]
 
-            total_item_price = price * quantity
-            gst_amount = (gst / 100) * total_item_price
+            gst_amount, final_price = calculate_item_totals(
+                price, quantity, gst, is_gst_inclusive, gst_enabled
+            )
 
             OrderItem.objects.create(
                 order=order,
@@ -2657,7 +2662,7 @@ def add_items_to_order(request, order_id):
                 product_variant=variant,
                 quantity=quantity,
                 price=price,
-                total_price=total_item_price + gst_amount,
+                total_price=final_price,
                 gst=gst_amount,
                 status="processing"
             )
@@ -2668,7 +2673,7 @@ def add_items_to_order(request, order_id):
                 "quantity": quantity
             })
 
-            total_price += total_item_price + gst_amount
+            total_price += final_price
             total_gst += gst_amount
 
         order.total_price = total_price
