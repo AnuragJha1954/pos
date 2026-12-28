@@ -1,4 +1,5 @@
 from django.contrib import admin
+from v1.admin_badges import render_status_badge
 from .models import *
 
 
@@ -102,10 +103,15 @@ class PlanAssignmentAdmin(admin.ModelAdmin):
     list_display=(
         'user',
         'plan',
-        'status',
+        'status_badge',
         'valid_till'
     )
     list_filter=('status','plan')
+    list_select_related=('user','plan')
+
+    @admin.display(description='Status', ordering='status')
+    def status_badge(self, obj):
+        return render_status_badge(obj.status)
 
 
 # =========================
@@ -199,8 +205,8 @@ class OrderAdmin(admin.ModelAdmin):
         'order_number',
         'outlet',
         'table_number',
-        'status',
-        'payment_status',
+        'status_badge',
+        'payment_status_badge',
         'mode',
         'total_price',
         'order_date'
@@ -224,12 +230,21 @@ class OrderAdmin(admin.ModelAdmin):
     )
 
     ordering=('-order_date',)
+    list_select_related=('outlet','table_number')
 
     inlines=[
         OrderItemInline,
         OrderPaymentInline,
         CustomerInline
     ]
+
+    @admin.display(description='Status', ordering='status')
+    def status_badge(self, obj):
+        return render_status_badge(obj.status)
+
+    @admin.display(description='Payment status', ordering='payment_status')
+    def payment_status_badge(self, obj):
+        return render_status_badge(obj.payment_status)
 
 
 # =========================
@@ -243,9 +258,15 @@ class OrderItemAdmin(admin.ModelAdmin):
         'product',
         'product_variant',
         'quantity',
-        'status'
+        'status_badge'
     )
     list_filter=('status',)
+    list_select_related=('order','product','product_variant')
+    raw_id_fields=('order',)
+
+    @admin.display(description='Status', ordering='status')
+    def status_badge(self, obj):
+        return render_status_badge(obj.status)
 
 
 # =========================
@@ -260,6 +281,8 @@ class CustomerAdmin(admin.ModelAdmin):
         'order'
     )
     search_fields=('name','phone_number')
+    list_select_related=('order',)
+    raw_id_fields=('order',)
 
 
 # =========================
@@ -272,10 +295,16 @@ class TableAdmin(admin.ModelAdmin):
         'table_number',
         'table_id',
         'outlet',
-        'status',
+        'status_badge',
         'current_order'
     )
     list_filter=('status','outlet')
+    list_select_related=('outlet','current_order')
+    raw_id_fields=('current_order',)
+
+    @admin.display(description='Status', ordering='status')
+    def status_badge(self, obj):
+        return render_status_badge(obj.status)
 
 
 # =========================
@@ -296,6 +325,8 @@ class KOTAdmin(admin.ModelAdmin):
     )
 
     ordering=('-created_at',)
+    list_select_related=('table','order')
+    raw_id_fields=('order',)
 
 
 
@@ -315,6 +346,8 @@ class OrderPaymentAdmin(admin.ModelAdmin):
 
     list_filter=('payment_mode',)
     search_fields=('transaction_id',)
+    list_select_related=('order',)
+    raw_id_fields=('order',)
 
 
 
@@ -344,11 +377,16 @@ class StockRequestAdmin(admin.ModelAdmin):
     list_display=(
         'product',
         'product_variant',
-        'status',
+        'status_badge',
         'outlet'
     )
 
     list_filter=('status',)
+    list_select_related=('product','product_variant','outlet')
+
+    @admin.display(description='Status', ordering='status')
+    def status_badge(self, obj):
+        return render_status_badge(obj.status)
 
 
 
@@ -383,6 +421,8 @@ class RefundNoteAdmin(admin.ModelAdmin):
         'refund_amount',
         'created_at'
     )
+    list_select_related=('order',)
+    raw_id_fields=('order',)
 
 
 # =========================

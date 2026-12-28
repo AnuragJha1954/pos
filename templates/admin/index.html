@@ -1,0 +1,158 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static mantra_admin_tags %}
+
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/dashboard.css' %}">{% endblock %}
+{% block coltype %}colMS{% endblock %}
+{% block bodyclass %}{{ block.super }} dashboard{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block nav-sidebar %}{% endblock %}
+
+{% block content %}
+{% get_admin_dashboard_data as dash %}
+
+{% if dash.has_any_kpi %}
+  <div class="m-kpis">
+    {% if dash.can_company %}
+      <div class="m-kpi-card">
+        <div class="m-kpi-label">Companies</div>
+        <div class="m-kpi-value">{{ dash.companies_count }}</div>
+      </div>
+    {% endif %}
+    {% if dash.can_outlet %}
+      <div class="m-kpi-card">
+        <div class="m-kpi-label">Active outlets</div>
+        <div class="m-kpi-value">{{ dash.active_outlets_count }}</div>
+      </div>
+    {% endif %}
+    {% if dash.can_plan %}
+      <div class="m-kpi-card">
+        <div class="m-kpi-label">Active plans</div>
+        <div class="m-kpi-value">{{ dash.active_plans_count }}</div>
+      </div>
+      <div class="m-kpi-card">
+        <div class="m-kpi-label">Ending in 7 days</div>
+        <div class="m-kpi-value">{{ dash.expiring_7d_count }}</div>
+      </div>
+    {% endif %}
+    {% if dash.can_order %}
+      <div class="m-kpi-card">
+        <div class="m-kpi-label">Orders today</div>
+        <div class="m-kpi-value">{{ dash.orders_today_count }}</div>
+      </div>
+      <div class="m-kpi-card">
+        <div class="m-kpi-label">Sales today</div>
+        <div class="m-kpi-value">{{ dash.sales_today_display }}</div>
+      </div>
+    {% endif %}
+  </div>
+{% endif %}
+
+{% if dash.can_order or dash.can_plan %}
+  <div class="m-dash-grid">
+    {% if dash.can_order %}
+      <div class="m-card">
+        <div class="m-card-head">
+          <h2>Last 8 orders</h2>
+          <a href="{% url 'admin:v1_order_changelist' %}" class="m-pill-btn">View all</a>
+        </div>
+        {% if dash.recent_orders %}
+          <div class="m-table-wrap">
+            <table class="m-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Outlet</th>
+                  <th>Status</th>
+                  <th>Total</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for o in dash.recent_orders %}
+                  <tr>
+                    <td><a href="{{ o.admin_url }}"><strong>{{ o.order_number }}</strong></a></td>
+                    <td>{{ o.outlet_name }}</td>
+                    <td><span class="m-badge {{ o.status_css }}">{{ o.status_label }}</span></td>
+                    <td><strong>{{ o.total_display }}</strong></td>
+                    <td>{% if o.order_date %}{{ o.order_date|date:"d M, H:i" }}{% else %}-{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p style="padding: 20px; color: var(--m-muted); margin: 0;">No orders yet.</p>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if dash.can_plan %}
+      <div class="m-card">
+        <div class="m-card-head">
+          <h2>Next plans to end</h2>
+          <a href="{% url 'admin:v1_planassignment_changelist' %}" class="m-pill-btn">View all</a>
+        </div>
+        {% if dash.expiring_plans %}
+          <div class="m-table-wrap">
+            <table class="m-table">
+              <thead>
+                <tr>
+                  <th>Company</th>
+                  <th>Plan</th>
+                  <th>End date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for p in dash.expiring_plans %}
+                  <tr>
+                    <td><a href="{{ p.admin_url }}"><strong>{{ p.company_name }}</strong></a></td>
+                    <td>{{ p.plan_name }}</td>
+                    <td>{{ p.valid_till|date:"d M Y" }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p style="padding: 20px; color: var(--m-muted); margin: 0;">No active plans.</p>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+{% endif %}
+
+<div id="content-main">
+  {% include "admin/app_list.html" with app_list=app_list show_changelinks=True %}
+</div>
+{% endblock %}
+
+{% block sidebar %}
+<div id="content-related">
+  <div class="module m-card" id="recent-actions-module">
+    <div class="m-card-head">
+      <h2>{% translate 'Recent actions' %}</h2>
+    </div>
+    <div style="padding: 12px 18px;">
+      {% load log %}
+      {% get_admin_log 10 as admin_log for_user user %}
+      {% if not admin_log %}
+        <p style="color: var(--m-muted); margin: 0;">{% translate 'None available' %}</p>
+      {% else %}
+        <ul class="actionlist" style="margin: 0; padding: 0;">
+          {% for entry in admin_log %}
+            <li class="{% if entry.is_addition %}addlink{% endif %}{% if entry.is_change %}changelink{% endif %}{% if entry.is_deletion %}deletelink{% endif %}">
+              {% if entry.is_deletion or not entry.get_admin_url %}
+                {{ entry.object_repr }}
+              {% else %}
+                <a href="{{ entry.get_admin_url }}">{{ entry.object_repr }}</a>
+              {% endif %}
+              <br>
+              <span class="mini quiet">{% if entry.content_type %}{{ entry.content_type.name|capfirst }}{% else %}{% translate 'Unknown content' %}{% endif %}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

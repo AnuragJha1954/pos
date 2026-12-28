@@ -1,0 +1,24 @@
+{% load i18n mantra_admin_tags %}
+<button class="sticky toggle-nav-sidebar" id="toggle-nav-sidebar" aria-label="{% translate 'Toggle navigation' %}"></button>
+<nav class="sticky" id="nav-sidebar" aria-label="{% translate 'Sidebar' %}">
+  <input type="search" id="nav-filter"
+         placeholder="{% translate 'Start typing to filter…' %}"
+         aria-label="{% translate 'Filter navigation items' %}">
+  {% group_admin_models available_apps as grouped_models %}
+  {% for group in grouped_models %}
+    <div class="m-nav-group module">
+      <h2 class="m-nav-group-title">{{ group.name }}</h2>
+      <ul class="m-nav-list">
+        {% for model in group.models %}
+          <li class="m-nav-item model-{{ model.object_name|lower }}{% if model.admin_url == request.path %} current-model{% endif %}">
+            {% if model.admin_url %}
+              <a href="{{ model.admin_url }}"{% if model.admin_url == request.path %} aria-current="page"{% endif %}>{{ model.name }}</a>
+            {% else %}
+              <span>{{ model.name }}</span>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endfor %}
+</nav>

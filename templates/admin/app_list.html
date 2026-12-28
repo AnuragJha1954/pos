@@ -1,0 +1,33 @@
+{% load i18n mantra_admin_tags %}
+
+{% group_admin_models app_list as grouped_models %}
+{% if grouped_models %}
+  <div class="m-groups-grid">
+    {% for group in grouped_models %}
+      <div class="m-group-card">
+        <h2 class="m-group-title">{{ group.name }}</h2>
+        <ul class="m-group-rows">
+          {% for model in group.models %}
+            <li class="m-group-row model-{{ model.object_name|lower }}{% if model.admin_url in request.path|urlencode %} current-model{% endif %}">
+              {% if model.admin_url %}
+                <a href="{{ model.admin_url }}" class="m-model-name"{% if model.admin_url == request.path %} aria-current="page"{% endif %}>{{ model.name }}</a>
+              {% else %}
+                <span class="m-model-name">{{ model.name }}</span>
+              {% endif %}
+              <div class="m-model-actions">
+                {% if model.add_url %}
+                  <a href="{{ model.add_url }}" class="m-pill-btn m-pill-btn--add">{% translate 'Add' %}</a>
+                {% endif %}
+                {% if model.admin_url %}
+                  <a href="{{ model.admin_url }}" class="m-pill-btn">{% if model.view_only %}{% translate 'View' %}{% else %}{% translate 'Change' %}{% endif %}</a>
+                {% endif %}
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <p>{% translate "You don't have permission to view or edit anything." %}</p>
+{% endif %}

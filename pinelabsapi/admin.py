@@ -1,4 +1,5 @@
 from django.contrib import admin
+from v1.admin_badges import render_status_badge
 
 from .models import PineLabsCredential, PineLabsTransaction
 
@@ -35,9 +36,15 @@ class PineLabsTransactionAdmin(admin.ModelAdmin):
         'order',
         'amount',
         'requested_mode',
-        'status',
+        'status_badge',
         'created_at',
     )
     list_filter = ('status', 'requested_mode', 'outlet')
     search_fields = ('transaction_number', 'plutus_reference_id', 'order__order_number')
     readonly_fields = ('created_at', 'updated_at')
+    list_select_related = ('outlet', 'order')
+    raw_id_fields = ('order',)
+
+    @admin.display(description='Status', ordering='status')
+    def status_badge(self, obj):
+        return render_status_badge(obj.status)
