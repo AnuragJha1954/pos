@@ -64,6 +64,7 @@ class OutletAccess(models.Model):
 
 class Plan(models.Model):
     PLAN_TENURE_CHOICES = [
+        ('trial', 'Trial'),
         ('monthly', 'Monthly'),
         ('quarterly', 'Quarterly'),
         ('annually', 'Annually')

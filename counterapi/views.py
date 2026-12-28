@@ -2589,10 +2589,30 @@ def get_expenses(request, outlet_id):
 @permission_classes([AllowAny])
 def add_items_to_order(request, order_id):
     try:
-        from v1.order_status import CLOSED_STATUSES
+        from v1.order_status import CLOSED_STATUSES, STATUS_CANCELLED, STATUS_REFUNDED, STATUS_REJECTED
 
         order = Order.objects.select_related("table_number__current_order").get(id=order_id)
         table = order.table_number
+
+        if order.status in (STATUS_CANCELLED, STATUS_REJECTED, STATUS_REFUNDED):
+            return Response(
+                {
+                    "error": True,
+                    "code": "ORDER_NOT_ACTIVE",
+                    "message": "This order is no longer active. Please create a new order.",
+                },
+                status=400,
+            )
+
+        if table is None and order.payment_status == "success":
+            return Response(
+                {
+                    "error": True,
+                    "code": "ORDER_ALREADY_PAID",
+                    "message": "This takeaway order is already paid. Please create a new order for the extra items.",
+                },
+                status=400,
+            )
 
         if table and table.current_order and table.current_order_id != order.id and table.current_order.status not in CLOSED_STATUSES:
             return Response(

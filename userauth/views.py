@@ -1,8 +1,12 @@
+import logging
 import random
 
+from django.db import IntegrityError
 from userauth.security import get_user_company, get_company_active_plan_assignment
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
+
+logger = logging.getLogger(__name__)
 
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
@@ -75,25 +79,44 @@ from v1.models import (
 def create_user(request):
     serializer = CompanyUserSerializer(data=request.data)
     if serializer.is_valid():
-        user = serializer.save()
+        try:
+            user = serializer.save()
+        except IntegrityError:
+            return Response(
+                {
+                    "error": True,
+                    "detail": {"non_field_errors": ["An account with these details already exists. Please log in."]},
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # Generate a random 6-digit OTP
         otp = f"{random.randint(100000, 999999)}"
 
         # Save OTP details in the database
         OTPDetails.objects.update_or_create(email=user.email, defaults={'otp': otp})
-        
-        # Render email content from the HTML template
-        html_message = render_to_string('otp.html', {'otp': otp})
-        
-        # Send the OTP to the email
-        send_mail(
-            subject="Your OTP Code",
-            message="",  # Leave the plain message empty
-            from_email=None,  # Use default email settings or configure as needed
-            recipient_list=[user.email],
-            html_message=html_message  # Only HTML version is provided
-        )
+
+        try:
+            # Render email content from the HTML template
+            html_message = render_to_string('otp.html', {'otp': otp})
+
+            # Send the OTP to the email
+            send_mail(
+                subject="Your OTP Code",
+                message="",  # Leave the plain message empty
+                from_email=None,  # Use default email settings or configure as needed
+                recipient_list=[user.email],
+                html_message=html_message  # Only HTML version is provided
+            )
+        except Exception:
+            logger.exception("Failed to send signup OTP email for user_id=%s", user.id)
+            return Response(
+                {
+                    "error": True,
+                    "detail": "Your account was created but we could not send the OTP email. Please try again.",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
         return Response({
             "error": False,

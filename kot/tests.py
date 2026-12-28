@@ -640,3 +640,65 @@ class OrderStatusAndKOTTests(TestCase):
         stuck.refresh_from_db()
         self.assertEqual(stuck.status, "processing")
         self.assertIn("STUCK001", out.getvalue())
+
+    def test_add_items_to_order_guards_paid_takeaway_and_cancelled_but_allows_open_table(self):
+        # 1. Paid takeaway -> 400 ORDER_ALREADY_PAID, total unchanged
+        tk = Order.objects.create(
+            outlet=self.outlet,
+            order_number="PAIDTK001",
+            total_price=Decimal("105.00"),
+            gst=Decimal("5.00"),
+            status="confirmed",
+            payment_status="success",
+            table_number=None,
+        )
+        res_tk = self.client.post(
+            f"/v1/counter/api/order/{tk.id}/add-items/",
+            {"items": [{"product": self.product.id, "quantity": 1}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_tk.status_code, 400)
+        self.assertEqual(res_tk.json()["code"], "ORDER_ALREADY_PAID")
+        tk.refresh_from_db()
+        self.assertEqual(tk.total_price, Decimal("105.00"))
+
+        # 2. Cancelled order -> 400 ORDER_NOT_ACTIVE
+        canc = Order.objects.create(
+            outlet=self.outlet,
+            order_number="CANCADD001",
+            total_price=Decimal("105.00"),
+            gst=Decimal("5.00"),
+            status="cancelled",
+            table_number=self.table,
+        )
+        res_canc = self.client.post(
+            f"/v1/counter/api/order/{canc.id}/add-items/",
+            {"items": [{"product": self.product.id, "quantity": 1}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_canc.status_code, 400)
+        self.assertEqual(res_canc.json()["code"], "ORDER_NOT_ACTIVE")
+
+        # 3. Open table order -> still works
+        open_tbl = Order.objects.create(
+            outlet=self.outlet,
+            order_number="OPENTBL001",
+            total_price=Decimal("105.00"),
+            gst=Decimal("5.00"),
+            status="processing",
+            table_number=self.table,
+        )
+        self.table.status = "running_kot"
+        self.table.current_order = open_tbl
+        self.table.save()
+        res_open = self.client.post(
+            f"/v1/counter/api/order/{open_tbl.id}/add-items/",
+            {"items": [{"product": self.product.id, "quantity": 1}]},
+            format="json",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(res_open.status_code, 200)
+        open_tbl.refresh_from_db()
+        self.assertEqual(open_tbl.total_price, Decimal("210.00"))

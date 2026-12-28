@@ -377,3 +377,220 @@ class PlansAndMiddlewareTests(TestCase):
     async def _create_active_plan_async(self):
         from asgiref.sync import sync_to_async
         await sync_to_async(self._assign_plan)(30, "active")
+
+
+@override_settings(CHANNEL_LAYERS=IN_MEMORY_CHANNELS)
+class SignupUltraFreeTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def _payload(self, **overrides):
+        data = {
+            "company_name": "Spice Garden",
+            "email": "spice@example.com",
+            "number_of_outlets": 1,
+            "number_of_employees": 5,
+            "phone_number": "9800000001",
+        }
+        data.update(overrides)
+        return data
+
+    @patch("userauth.views.send_mail")
+    def test_signup_always_assigns_ultra_free_15_days_regardless_of_plan_name(self, mock_mail):
+        for idx, pname in enumerate([None, "Ultra", "Free", "UnknownPlan", ""]):
+            payload = self._payload(
+                company_name=f"Cafe {idx}",
+                email=f"cafe{idx}@example.com",
+                phone_number=f"980000010{idx}",
+            )
+            if pname is not None:
+                payload["plan_name"] = pname
+            res = self.client.post("/v1/auth/sign-up/", payload, format="json")
+            self.assertEqual(res.status_code, 201, res.content)
+            user = User.objects.get(id=res.json()["user_id"])
+            pa = PlanAssignment.objects.get(user=user)
+            self.assertEqual(pa.plan.plan_name, "Ultra Free")
+            self.assertEqual(pa.plan.price_tenure, "trial")
+            self.assertEqual(pa.valid_till, timezone.localdate() + timedelta(days=15))
+            self.assertEqual(pa.status, "active")
+        self.assertEqual(mock_mail.call_count, 5)
+
+    @patch("userauth.views.send_mail")
+    def test_signup_works_when_plan_table_is_empty(self, _mock_mail):
+        PlanAssignment.objects.all().delete()
+        Plan.objects.all().delete()
+        res = self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(Plan.objects.filter(plan_name="Ultra Free", price_tenure="trial").count(), 1)
+
+    @patch("userauth.views.send_mail")
+    @patch("userauth.serializers.Employee.objects.create", side_effect=RuntimeError("boom"))
+    def test_forced_failure_in_employee_creation_rolls_back_everything(self, _mock_emp, _mock_mail):
+        with self.assertRaises(RuntimeError):
+            self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(Company.objects.count(), 0)
+        self.assertEqual(User.objects.count(), 0)
+        self.assertEqual(PlanAssignment.objects.count(), 0)
+
+    @patch("userauth.views.send_mail")
+    def test_duplicate_email_different_case_and_duplicate_phone(self, _mock_mail):
+        res = self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(res.status_code, 201)
+        owner = User.objects.get(id=res.json()["user_id"])
+        owner.verified = True
+        owner.save()
+        raw_pw = owner.plain_password
+
+        # Duplicate email in different case
+        res_dup_email = self.client.post(
+            "/v1/auth/sign-up/",
+            self._payload(email="SPICE@EXAMPLE.COM", phone_number="9800000002"),
+            format="json",
+        )
+        self.assertEqual(res_dup_email.status_code, 400)
+        self.assertIn("email", res_dup_email.json()["detail"])
+        self.assertEqual(User.objects.count(), 1)
+        self.assertEqual(Company.objects.count(), 1)
+
+        # Original owner can still log in
+        res_login = self.client.post(
+            "/v1/auth/login/",
+            {"username": "spice@example.com", "password": raw_pw, "role": "manager"},
+            format="json",
+        )
+        self.assertEqual(res_login.status_code, 200)
+
+        # Duplicate phone
+        res_dup_phone = self.client.post(
+            "/v1/auth/sign-up/",
+            self._payload(email="other@example.com", phone_number="9800000001"),
+            format="json",
+        )
+        self.assertEqual(res_dup_phone.status_code, 400)
+        self.assertIn("phone_number", res_dup_phone.json()["detail"])
+        self.assertEqual(User.objects.count(), 1)
+
+    @patch("userauth.views.send_mail")
+    def test_unfinished_signup_same_phone_vs_different_phone(self, _mock_mail):
+        from userauth.models import OTPDetails
+
+        res1 = self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(res1.status_code, 201)
+        uid = res1.json()["user_id"]
+        otp1 = OTPDetails.objects.get(email="spice@example.com").otp
+
+        # Repeat with same email (different case) and same phone
+        with patch("userauth.views.random.randint", return_value=654321):
+            res2 = self.client.post(
+                "/v1/auth/sign-up/",
+                self._payload(company_name="Spice Garden Updated", email="SPICE@example.com", number_of_outlets=3),
+                format="json",
+            )
+        self.assertEqual(res2.status_code, 201)
+        self.assertEqual(res2.json()["user_id"], uid)
+        self.assertEqual(User.objects.count(), 1)
+        self.assertEqual(Company.objects.count(), 1)
+        self.assertEqual(Company.objects.first().name, "Spice Garden Updated")
+        self.assertEqual(OTPDetails.objects.get(email="spice@example.com").otp, "654321")
+        self.assertNotEqual(otp1, "654321" if otp1 != "654321" else "")
+
+        # Repeat with same email but different phone -> 400
+        res3 = self.client.post(
+            "/v1/auth/sign-up/",
+            self._payload(phone_number="9800000999"),
+            format="json",
+        )
+        self.assertEqual(res3.status_code, 400)
+
+    @patch("userauth.views.send_mail")
+    def test_same_company_name_gets_unique_usernames_and_verified_forced_false_and_switches(self, _mock_mail):
+        res1 = self.client.post(
+            "/v1/auth/sign-up/",
+            self._payload(verified=True),
+            format="json",
+        )
+        res2 = self.client.post(
+            "/v1/auth/sign-up/",
+            self._payload(email="spice2@example.com", phone_number="9800000002", verified=True),
+            format="json",
+        )
+        self.assertEqual(res1.status_code, 201)
+        self.assertEqual(res2.status_code, 201)
+        self.assertNotEqual(res1.json()["username"], res2.json()["username"])
+        self.assertEqual(res2.json()["username"], "spice_garden_2")
+
+        u1 = User.objects.get(id=res1.json()["user_id"])
+        self.assertFalse(u1.verified)
+        self.assertTrue(u1.company.gst_enabled)
+        self.assertTrue(u1.company.has_kot)
+        self.assertTrue(u1.company.has_kot_bill)
+        self.assertFalse(u1.company.has_pine_labs)
+
+    def test_email_failure_returns_502_and_retry_succeeds(self):
+        with patch("userauth.views.send_mail", side_effect=RuntimeError("SMTP down")):
+            res_fail = self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(res_fail.status_code, 502)
+        self.assertEqual(
+            res_fail.json()["detail"],
+            "Your account was created but we could not send the OTP email. Please try again.",
+        )
+
+        with patch("userauth.views.send_mail") as mock_mail:
+            res_retry = self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(res_retry.status_code, 201)
+        mock_mail.assert_called_once()
+
+    @patch("userauth.views.send_mail")
+    def test_trial_login_expiry_and_paid_plan_replacement(self, _mock_mail):
+        res_signup = self.client.post("/v1/auth/sign-up/", self._payload(), format="json")
+        self.assertEqual(res_signup.status_code, 201)
+        user = User.objects.get(id=res_signup.json()["user_id"])
+        pw = user.plain_password
+
+        # Login during trial succeeds
+        res_ok = self.client.post(
+            "/v1/auth/login/",
+            {"username": user.email, "password": pw, "role": "manager"},
+            format="json",
+        )
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(res_ok.json()["plans"][0]["name"], "Ultra Free")
+
+        # Paid plan during trial replaces Ultra Free in login response (latest valid_till wins)
+        pro_plan, _ = Plan.objects.get_or_create(
+            plan_name="Pro",
+            price_tenure="annually",
+            defaults={"plan_price": Decimal("15000.00")},
+        )
+        paid_pa = PlanAssignment.objects.create(
+            user=user,
+            plan=pro_plan,
+            valid_till=timezone.localdate() + timedelta(days=365),
+            status="active",
+        )
+        res_paid_during = self.client.post(
+            "/v1/auth/login/",
+            {"username": user.email, "password": pw, "role": "manager"},
+            format="json",
+        )
+        self.assertEqual(res_paid_during.status_code, 200)
+        self.assertEqual(res_paid_during.json()["plans"][0]["name"], "Pro")
+
+        # Expire both, verify 403, then assign new paid plan after expiry -> works
+        PlanAssignment.objects.filter(user=user).update(valid_till=timezone.localdate() - timedelta(days=1))
+        res_exp = self.client.post(
+            "/v1/auth/login/",
+            {"username": user.email, "password": pw, "role": "manager"},
+            format="json",
+        )
+        self.assertEqual(res_exp.status_code, 403)
+
+        paid_pa.valid_till = timezone.localdate() + timedelta(days=365)
+        paid_pa.save()
+        res_after = self.client.post(
+            "/v1/auth/login/",
+            {"username": user.email, "password": pw, "role": "manager"},
+            format="json",
+        )
+        self.assertEqual(res_after.status_code, 200)
+        self.assertEqual(res_after.json()["plans"][0]["name"], "Pro")
